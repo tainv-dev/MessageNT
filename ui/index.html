@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>MessageNT</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside data-tauri-drag-region>
+    <div id="brand" data-tauri-drag-region><span><img src="icons/bubbles.svg" alt="" draggable="false"></span><b>MessageNT</b></div>
+    <button data-page="home" title="Giờ, thời tiết, lịch âm và việc cần làm"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.500l9-8 9 8M6 9.500V21h12V9.500M10 21v-6h4v6"/></svg><span>Trang chủ</span></button>
+    <div id="list" data-tauri-drag-region>
+      <div id="thumb"></div>
+      <div id="accounts" role="group" aria-label="Tài khoản"></div>
+    </div>
+    <footer>
+      <button data-page="accounts" title="Thêm, bật, tắt và sửa tài khoản, trang web"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></svg><span>Quản lý</span></button>
+      <button id="theme"></button>
+      <dl id="usage" title="MessageNT và các trang chat trong app đang dùng">
+        <div><dt>RAM</dt><dd>…</dd></div>
+        <div><dt>CPU</dt><dd>…</dd></div>
+        <div><dt>GPU</dt><dd>…</dd></div>
+      </dl>
+    </footer>
+  </aside>
+  <header data-tauri-drag-region>
+    <button id="fold" class="icon"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+    <div id="side"></div>
+    <div id="window">
+      <button id="minimize" aria-label="Thu nhỏ"><svg viewBox="0 0 10 10"><path d="M0 5.500h10"/></svg></button>
+      <button id="maximize" aria-label="Phóng to"><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg></button>
+      <button id="close" aria-label="Đóng, app vẫn chạy ngầm"><svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.500.5l-9 9"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <section id="left">
+      <div class="empty" hidden><h1></h1><p></p><button></button></div>
+    </section>
+    <div id="divider" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng hai bên" tabindex="0"></div>
+    <section id="right">
+      <div class="empty" hidden><h1></h1><p></p><button></button></div>
+    </section>
+  </main>
+  <div id="page" class="page" hidden></div>
+  <dialog id="place" aria-labelledby="place-title">
+    <h2 id="place-title">Xem thời tiết ở đâu?</h2>
+    <button class="icon close" aria-label="Đóng" title="Đóng"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <form>
+      <input class="field" placeholder="Gõ tên thành phố" aria-label="Tên thành phố" autocomplete="off" spellcheck="false">
+      <div id="found" aria-live="polite"></div>
+    </form>
+  </dialog>
+  <dialog id="adder" aria-labelledby="adder-title">
+    <h2 id="adder-title">Thêm vào MessageNT</h2>
+    <button class="icon close" aria-label="Đóng" title="Đóng"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h3>Tài khoản nhắn tin</h3>
+    <div class="apps"></div>
+    <h3>Trang web</h3>
+    <form>
+      <input class="field" placeholder="Dán địa chỉ, ví dụ trello.com" aria-label="Địa chỉ trang web" autocomplete="off" spellcheck="false">
+      <button class="add" aria-label="Thêm trang web" title="Thêm trang web"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </form>
+    <p role="alert"></p>
+  </dialog>
+  <div id="home" class="page" hidden>
+    <div class="blocks">
+    <div class="column">
+    <section id="weather" aria-label="Giờ và thời tiết">
+      <time id="time"></time>
+      <p id="date"></p>
+      <div id="now">
+        <div id="art"></div>
+        <div id="outside">
+          <button id="city" title="Đổi thành phố"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.500"/></svg><span></span></button>
+          <p id="degrees"></p>
+        </div>
+        <div id="details">
+          <p id="condition"></p>
+          <p id="feels"></p>
+          <small id="source"></small>
+          <button id="retry">Thử lại</button>
+        </div>
+      </div>
+      <button id="choose">Chọn thành phố để xem thời tiết</button>
+      <ol id="forecast"></ol>
+    </section>
+    <section id="tasks" class="glass">
+      <h2>Việc cần làm</h2><small id="left-to-do"></small>
+      <ul></ul>
+      <form>
+        <div class="write">
+        <input class="field" placeholder="Thêm việc hoặc ghi chú" aria-label="Việc hoặc ghi chú" autocomplete="off" spellcheck="false">
+        <button type="button" id="bell" class="icon" aria-label="Đặt giờ nhắc" title="Đặt giờ nhắc"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.500 7 2.500 7h-17S6 15 6 9M10 20a2.200 2.200 0 0 0 4 0"/></svg></button>
+        <button class="add" aria-label="Lưu việc" title="Lưu việc"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button>
+        </div>
+        <div id="when" hidden>
+          <span>Nhắc</span>
+          <select id="repeat" aria-label="Kiểu nhắc"><option value="once">Một lần</option><option value="month">Hằng tháng, âm lịch</option><option value="year">Hằng năm, âm lịch</option></select>
+          <input id="on-date" type="date" aria-label="Ngày nhắc">
+          <select id="on-day" aria-label="Ngày âm"></select>
+          <select id="on-month" aria-label="Tháng âm"></select>
+          <input id="on-time" type="time" aria-label="Giờ nhắc">
+        </div>
+        <p role="alert"></p>
+      </form>
+    </section>
+    </div>
+    <div class="column">
+    <section id="calendar" aria-label="Lịch">
+      <h2 id="month"></h2>
+      <button id="today">Hôm nay</button>
+      <button id="before" class="icon" aria-label="Tháng trước" title="Tháng trước"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button id="after" class="icon" aria-label="Tháng sau" title="Tháng sau"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <div id="days"></div>
+      <p id="lunar">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><path/><g><ellipse cx="36" cy="36" rx="14" ry="11"/><ellipse cx="60" cy="30" rx="9" ry="7"/><ellipse cx="64" cy="56" rx="12" ry="14"/><ellipse cx="38" cy="66" rx="9" ry="6"/><ellipse cx="78" cy="42" rx="5" ry="6"/></g></svg>
+        <b>Âm lịch</b> <span id="lunar-day"></span>
+      </p>
+    </section>
+    <section id="news" class="glass" aria-label="Thông báo mới">
+      <h2>Thông báo mới</h2><button id="seen">Xoá hết</button>
+      <p id="hush"></p>
+      <ul></ul>
+      <p id="nothing">Chưa có thông báo nào</p>
+    </section>
+    </div>
+    </div>
+    <svg width="0" height="0" aria-hidden="true">
+      <linearGradient id="sun" x2="0.6" y2="1"><stop stop-color="#ffe27a"/><stop offset="1" stop-color="#ff9d3c"/></linearGradient>
+      <linearGradient id="moon" x2="0.6" y2="1"><stop stop-color="#fffbe6"/><stop offset="1" stop-color="#ecd9a0"/></linearGradient>
+      <linearGradient id="cloud" x2="0.3" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#bcd0ee"/></linearGradient>
+    </svg>
+  </div>
+  <script src="lunar.js"></script>
+  <script src="remind.js"></script>
+  <script src="curtain.js"></script>
+  <script src="home.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
