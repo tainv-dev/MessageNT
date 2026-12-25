@@ -30,17 +30,18 @@ function ring(tasks, now) {
 
 const lunarDay = (day) => day === 15 ? "Rằm" : day <= 10 ? `Mùng ${day}` : `Ngày ${day}`;
 
-function whenText(at, now) {
+const DAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+function whenText(at, now, between = " lúc ") {
   const d = new Date(at);
   const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5);
-  const date = { "-1": "Hôm qua", 0: "Hôm nay", 1: "Ngày mai" }[days]
-    ?? `${["CN", "T2", "T3", "T4", "T5", "T6", "T7"][d.getDay()]}, ${d.getDate()}/${d.getMonth() + 1}${d.getFullYear() === now.getFullYear() ? "" : `/${d.getFullYear()}`}`;
-  return `${date} lúc ${at.slice(11)}`;
+  const date = { "-1": "Hôm qua", 0: "Hôm nay", 1: "Ngày mai" }[days] ?? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  return date + between + at.slice(11);
 }
 
 function reminderText({ at, lunar }, now) {
   if (!at) return "";
-  if (!lunar) return whenText(at, now);
+  if (!lunar) return whenText(at, now, " · ");
   const { day, month } = lunar;
-  return `${lunarDay(day)} ${month ? `tháng ${month} hằng năm` : "hằng tháng"} (âm lịch), lần tới ${whenText(at, now)}`;
+  const repeat = month ? `${day}/${month} âm lịch hằng năm` : day === 15 ? "Rằm hằng tháng" : `${lunarDay(day)} âm lịch hằng tháng`;
+  return `${repeat} · ${whenText(at, now)}`;
 }

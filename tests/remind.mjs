@@ -31,6 +31,6 @@ const missed = ring([monthly], now);
 assert.equal(missed.due.length, 1);
 assert.deepEqual(missed.tasks[0], { ...monthly, done: false, at: "2027-01-22T07:00" });
 
-assert.equal(reminderText(once, now), "Hôm nay lúc 11:00");
-assert.equal(reminderText(missed.tasks[0], now), "Rằm hằng tháng (âm lịch), lần tới T6, 22/1/2027 lúc 07:00");
+assert.equal(reminderText(once, now), "Hôm nay · 11:00");
+assert.equal(reminderText(missed.tasks[0], now), "Rằm hằng tháng · 22/01/2027 lúc 07:00");
 console.log("ok");

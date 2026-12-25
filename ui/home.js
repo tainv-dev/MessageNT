@@ -12,20 +12,20 @@ let changing = null; // id of the to-do item in the form
 let news = []; // newest first
 let timer;
 
-// WMO weather codes: [text, drawing, sky]
+// WMO weather codes: [text, drawing]
 function describe(code) {
-  if (code === 0) return ["Trời quang", "clear", "clear"];
-  if (code === 1) return ["Ít mây", "partly", "clear"];
-  if (code === 2) return ["Mây rải rác", "partly", "clear"];
-  if (code === 3) return ["Nhiều mây", "cloud", "grey"];
-  if (code <= 48) return ["Sương mù", "fog", "grey"];
-  if (code <= 55) return ["Mưa phùn", "rain", "rain"];
-  if ([56, 57, 66, 67].includes(code)) return ["Mưa băng giá", "rain", "rain"];
-  if (code <= 65) return [{ 61: "Mưa nhỏ", 63: "Mưa vừa", 65: "Mưa to" }[code] ?? "Mưa", "rain", "rain"];
-  if (code <= 77) return ["Tuyết rơi", "snow", "grey"];
-  if (code <= 82) return ["Mưa rào", "rain", "rain"];
-  if (code <= 86) return ["Mưa tuyết", "snow", "grey"];
-  return [code === 95 ? "Dông" : "Dông, mưa đá", "storm", "rain"];
+  if (code === 0) return ["Trời quang", "clear"];
+  if (code === 1) return ["Ít mây", "partly"];
+  if (code === 2) return ["Mây rải rác", "partly"];
+  if (code === 3) return ["Nhiều mây", "cloud"];
+  if (code <= 48) return ["Sương mù", "fog"];
+  if (code <= 55) return ["Mưa phùn", "rain"];
+  if ([56, 57, 66, 67].includes(code)) return ["Mưa băng giá", "rain"];
+  if (code <= 65) return [{ 61: "Mưa nhỏ", 63: "Mưa vừa", 65: "Mưa to" }[code] ?? "Mưa", "rain"];
+  if (code <= 77) return ["Tuyết rơi", "snow"];
+  if (code <= 82) return ["Mưa rào", "rain"];
+  if (code <= 86) return ["Mưa tuyết", "snow"];
+  return [code === 95 ? "Dông" : "Dông, mưa đá", "storm"];
 }
 
 function draw(kind, night) {
@@ -91,11 +91,9 @@ function renderWeather() {
   const { city } = data;
   const known = weather && weather.place === placeOf(city) ? weather : null;
   $("#choose").hidden = !!city;
-  $("#outside").hidden = $("#art").hidden = !city;
+  $("#now").hidden = !city;
   $("#forecast").hidden = !known;
-  const box = $("#weather");
   const hour = new Date().getHours();
-  box.className = hour >= 6 && hour < 18 ? "clear" : "clear night";
   $("#art").innerHTML = draw("clear", hour < 6 || hour >= 18);
   $("#source").textContent = "";
   if (!city) return;
@@ -109,13 +107,12 @@ function renderWeather() {
   }
   const { current: now, daily } = known;
   const round = (n) => Math.round(n) || 0; // no "-0"
-  const [text, kind, sky] = describe(now.weather_code);
-  box.className = now.is_day ? sky : `${sky} night`;
+  const [text, kind] = describe(now.weather_code);
   $("#art").innerHTML = draw(kind, !now.is_day);
   $("#degrees").textContent = `${round(now.temperature_2m)}°`;
   $("#condition").textContent = text;
-  $("#feels").textContent = `Cảm giác như ${round(now.apparent_temperature)}°, độ ẩm ${round(now.relative_humidity_2m)}%, gió ${round(now.wind_speed_10m)} km/h`;
-  $("#source").textContent = `${failed ? "Mất mạng, số liệu cũ" : "Open-Meteo"} lúc ${now.time.slice(11, 16)}`;
+  $("#feels").textContent = `Cảm giác ${round(now.apparent_temperature)}° · Ẩm ${round(now.relative_humidity_2m)}% · Gió ${round(now.wind_speed_10m)} km/h`;
+  $("#source").textContent = `${failed ? "Mất mạng, số liệu cũ" : "Open-Meteo"} · ${now.time.slice(11, 16)}`;
   $("#forecast").replaceChildren(...daily.time.map((date, i) => {
     const [text, kind] = describe(daily.weather_code[i]);
     const day = new Date(`${date}T12:00`).getDay();
@@ -123,11 +120,11 @@ function renderWeather() {
     picture.innerHTML = draw(kind);
     const rain = daily.precipitation_probability_max[i];
     const item = element("li", "",
-      element("b", "", i ? (day ? `Thứ ${day + 1}` : "Chủ nhật") : "Hôm nay"),
+      element("b", "", i ? DAYS[day] : "Hôm nay"),
       picture,
       element("span", "", `${round(daily.temperature_2m_max[i])}° `, element("small", "", `${round(daily.temperature_2m_min[i])}°`)),
-      element("small", "", rain == null ? "" : `Mưa ${rain}%`));
-    item.title = text;
+      element("small", "", rain == null ? "" : `${rain}%`));
+    item.title = rain == null ? text : `${text}, khả năng mưa ${rain}%`;
     return item;
   }));
 }
@@ -170,8 +167,7 @@ function renderClock() {
   $("#time").textContent = now.toLocaleTimeString("vi", { hour: "2-digit", minute: "2-digit" });
   $("#date").textContent = now.toLocaleDateString("vi", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const l = lunar(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  $("#lunar-day").textContent = l.day;
-  $("#lunar-month").textContent = `Tháng ${l.month}${l.leap ? " nhuận" : ""}, năm ${l.name}`;
+  $("#lunar-day").textContent = `· ${l.day} tháng ${l.month}${l.leap ? " nhuận" : ""}, năm ${l.name}`;
   $("#lunar path").setAttribute("d", moon(l.day));
 
   const first = new Date(now.getFullYear(), now.getMonth() + monthsAhead, 1);
@@ -293,7 +289,7 @@ function renderNews() {
   fill($("#news ul"), known.map(([n, a]) => {
     const text = element("span", "words",
       element("b", "", n.title || a.name), element("time", "", newsTime(n.at)),
-      element("small", "", n.count > 1 ? `${n.count} tin. ${n.body}` : n.body));
+      element("small", "", n.count > 1 ? `${n.count} tin · ${n.body}` : n.body));
     const open = button([tile(a), text], () => invoke("open_news", { id: n.id, key: n.key }).catch((e) => alert(e)), "entry");
     open.title = `Mở ${a.name}`;
     const item = element("li", "", open);
@@ -304,7 +300,7 @@ function renderNews() {
 
 function renderHome() {
   clearTimeout(timer);
-  $("#home").hidden = data.page !== "home";
+  $("#home").hidden = $("#scene").hidden = data.page !== "home";
   if (data.page !== "home") {
     monthsAhead = 0;
     return;
@@ -317,6 +313,8 @@ function renderHome() {
   timer = setTimeout(renderHome, 60e3 - Date.now() % 60e3); // when the minute changes
 }
 
+// The picture stays where it is and gives way to the text that scrolls over it.
+$("#home").onscroll = () => { $("#scene").style.setProperty("--shown", Math.max(0, 1 - $("#home").scrollTop / 160)); };
 const turn = (to) => { monthsAhead = to; renderClock(); };
 $("#before").onclick = () => turn(monthsAhead - 1);
 $("#after").onclick = () => turn(monthsAhead + 1);
