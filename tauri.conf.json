@@ -7,5 +7,11 @@
     "windows": [],
     "security": { "csp": "default-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost https://api.open-meteo.com https://geocoding-api.open-meteo.com" }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "publisher": "MessageNT",
+    "windows": { "nsis": { "languages": ["Vietnamese"], "installerIcon": "icons/icon.ico" } }
+  }
 }
