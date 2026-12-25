@@ -54,7 +54,7 @@ button:active { transform: scale(0.94); }
 .lamp, .empty, .page { transition: opacity var(--ease), transform var(--ease); }
 @starting-style {
   .row, #side .icon, .lamp { opacity: 0; transform: scale(0.8); }
-  .card, .new, .pick, .empty, .page { opacity: 0; transform: translateY(8px); }
+  .card, .new, .empty, .page { opacity: 0; transform: translateY(8px); }
 }
 button:hover { background: var(--hover); color: var(--text); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -196,7 +196,7 @@ body:not(.split) :is(#divider, #right) { display: none; }
 .intro img { width: 184px; margin: -30px 16px 0 0; }
 @media (max-width: 900px) { .intro img { display: none; } }
 #page ul { padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); grid-auto-rows: 196px; gap: 14px; }
-.card, .new button, .pick { border-radius: 20px; }
+.card, .new button { border-radius: 20px; }
 .card {
   position: relative;
   background: linear-gradient(160deg, light-dark(#ffffffd9, #ffffff1c), light-dark(#ffffff85, #ffffff0a));
@@ -221,16 +221,21 @@ body:not(.split) :is(#divider, #right) { display: none; }
 .switch:focus-visible { outline-offset: 2px; }
 
 .new button { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; gap: 8px; border: 1.5px dashed light-dark(#4c5b7880, #a4b0c94d); font-weight: 500; }
-.pick { position: relative; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; border: 1.5px dashed light-dark(#4c5b7880, #a4b0c94d); }
-.new, .pick { transition: opacity var(--ease), transform var(--ease); }
-.pick p { margin: 0; font-weight: 500; }
-.pick .problem { color: light-dark(#c01f3c, #ff8a9a); }
-.pick form { width: 100%; position: relative; }
-.pick .field { padding-right: 48px; }
-.pick > .icon { position: absolute; top: 10px; right: 10px; }
-.pick div { display: flex; gap: 4px; }
-.pick div button { width: 76px; padding: 8px 0; display: grid; justify-items: center; gap: 6px; border-radius: 12px; font-size: 13px; color: var(--text); }
-.pick img { width: 36px; height: 36px; }
+.new { transition: opacity var(--ease), transform var(--ease); }
+
+/* No shadow and no fade: around it lies the hole in the chat page, see makeRoom in main.js. */
+#adder { width: 400px; padding: 24px; border: 0; border-radius: 20px; background: light-dark(#f6f9ff, #1a2440); color: var(--text); box-shadow: inset 0 0 0 1px light-dark(#1b2d5c33, #ffffff33); }
+#adder::backdrop { background: none; }
+#adder h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; }
+#adder h3 { margin: 20px 0 8px; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--text-2); }
+#adder .close { position: absolute; top: 20px; right: 20px; }
+.apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.apps button { padding: 12px 0; display: grid; justify-items: center; gap: 8px; border-radius: 12px; background: var(--field); color: var(--text); }
+.apps button:hover { background: light-dark(#dbe5f8, #0b1122); }
+.apps img { width: 36px; height: 36px; }
+#adder form { position: relative; }
+#adder .field { padding-right: 48px; }
+#adder [role="alert"] { min-height: 20px; margin: 8px 0 -8px; font-size: 13px; color: light-dark(#c01f3c, #ff8a9a); }
 
 .look, .question { height: 100%; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
 .rename { height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--field); color: var(--text); font: inherit; font-weight: 600; outline: 2px solid transparent; outline-offset: -2px; }

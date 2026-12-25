@@ -4,7 +4,7 @@ mod native;
 mod usage;
 
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -24,6 +24,12 @@ const GAP: f64 = 10.0;
 /// The narrowest side of a split view.
 const MIN_PANE: f64 = 270.0;
 const RADIUS: f64 = 12.0;
+/// The corners of our dialog.
+const HOLE_RADIUS: f64 = 20.0;
+/// How often `keep_time` looks at the pages. Fast in a test build, so a test need not wait.
+const TICK: Duration = Duration::from_secs(if cfg!(debug_assertions) { 2 } else { 60 });
+/// Ticks out of sight after which a website is paused.
+const SLEEP_AFTER: u32 = 15;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -141,6 +147,9 @@ struct Data {
     /// The chat pages would cover this, so they are hidden meanwhile.
     #[serde(skip_deserializing)]
     page: Option<Page>,
+    /// Where our own dialog is, as x, y, width and height in the window. The chat pages leave it free.
+    #[serde(skip)]
+    hole: Option<[f64; 4]>,
 }
 
 impl Data {
@@ -431,9 +440,14 @@ fn layout(app: &AppHandle) -> Result<()> {
                 size: size.into(),
             })?;
             let size = size.to_physical::<i32>(scale);
-            let radius = (RADIUS * scale).round() as i32;
+            let px = |n: f64| (n * scale).round() as i32;
+            let radius = px(RADIUS);
+            let hole = data.hole.map(|[left, top, w, h]| {
+                let (left, top) = (left - sidebar - x, top - TOPBAR);
+                ([px(left), px(top), px(left + w), px(top + h)], px(HOLE_RADIUS))
+            });
             webview.with_webview(move |w| {
-                let _ = native::round_corners(&w.controller(), (size.width, size.height), radius);
+                let _ = native::shape(&w.controller(), (size.width, size.height), radius, hole);
             })?;
             webview.show()?;
         } else {
@@ -444,6 +458,30 @@ fn layout(app: &AppHandle) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// Pauses websites nobody has looked at for a while. They wake up by themselves when they are shown,
+/// with everything still in place, even half-written text.
+fn keep_time(app: AppHandle) {
+    let mut unseen: HashMap<String, u32> = HashMap::new();
+    loop {
+        std::thread::sleep(TICK);
+        let Some(window) = app.get_window("main") else { continue };
+        let data = app.state::<Store>().data.lock().unwrap().clone();
+        let chats = data.page.is_none() && window.is_visible().unwrap_or(true);
+        for account in data.accounts.iter().filter(|a| a.sleeps) {
+            let id = Some(&account.id);
+            let ticks = unseen.entry(account.id.clone()).or_default();
+            *ticks = if chats && (data.active.as_ref() == id || data.split.as_ref() == id) { 0 } else { *ticks + 1 };
+            if let (true, Some(webview)) = (*ticks >= SLEEP_AFTER, app.get_webview(&account.id)) {
+                let _ = webview.with_webview(|w| {
+                    if let Err(e) = native::pause(&w.controller()) {
+                        eprintln!("cannot pause the page: {e}");
+                    }
+                });
+            }
+        }
+    }
 }
 
 fn show_window(app: &AppHandle) {
@@ -542,6 +580,13 @@ fn set_city(app: AppHandle, city: City) -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Called when our dialog opens, moves or closes.
+#[tauri::command]
+async fn set_hole(app: AppHandle, hole: Option<[f64; 4]>) -> std::result::Result<(), String> {
+    app.state::<Store>().data.lock().unwrap().hole = hole;
+    layout(&app).map_err(|e| e.to_string())
+}
+
 /// Folds or unfolds the left column.
 #[tauri::command]
 async fn set_slim(app: AppHandle, slim: bool) -> std::result::Result<(), String> {
@@ -578,7 +623,7 @@ fn slide_in(app: &AppHandle, webview: &tauri::Webview) -> Result<()> {
     for step in 0..=10 {
         let left = 1.0 - f64::from(step) / 10.0;
         webview.set_position(LogicalPosition::new(end.x + 40.0 * left.powi(3), end.y))?;
-        std::thread::sleep(std::time::Duration::from_millis(16));
+        std::thread::sleep(Duration::from_millis(16));
     }
     layout(app) // the window or the divider may have moved meanwhile
 }
@@ -677,7 +722,7 @@ async fn remove(app: AppHandle, id: String) -> std::result::Result<(), String> {
         if result.is_ok() {
             break;
         }
-        let wait = || std::thread::sleep(std::time::Duration::from_millis(250));
+        let wait = || std::thread::sleep(Duration::from_millis(250));
         let _ = tauri::async_runtime::spawn_blocking(wait).await;
         result = app.remove_profile(profile).await;
     }
@@ -693,7 +738,7 @@ fn main() {
         }))
         .invoke_handler(tauri::generate_handler![
             state, select, add, customize, move_account, remove, set_on, set_theme, set_slim, pin,
-            set_ratio, show_page, set_tasks, set_city
+            set_ratio, show_page, set_tasks, set_city, set_hole
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -733,6 +778,8 @@ fn main() {
             window.set_decorations(false)?;
             layout(app.handle())?;
             usage::watch(app.handle().clone());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || keep_time(handle));
 
             let menu = Menu::with_items(
                 app,

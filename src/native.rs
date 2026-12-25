@@ -11,21 +11,21 @@ use tauri::{AppHandle, Manager, Url};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_24,
+        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_24, ICoreWebView2_3, ICoreWebView2_8,
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     },
     ContextMenuRequestedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
-    NotificationReceivedEventHandler,
+    NotificationReceivedEventHandler, TrySuspendCompletedHandler,
 };
 use windows::{
-    core::{w, Interface, Result, HSTRING, PWSTR},
+    core::{w, Interface, Result, BOOL, HSTRING, PWSTR},
     Foundation::TypedEventHandler,
     Security::Cryptography::CryptographicBuffer,
     Win32::{
         Foundation::HWND,
-        Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
+        Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF},
         System::{
             Com::IStream,
             Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
@@ -70,13 +70,44 @@ pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) -> Result
     }
 }
 
-/// Pages are square windows of their own, so CSS cannot round them. All sizes in physical pixels.
-pub fn round_corners(controller: &ICoreWebView2Controller, size: (i32, i32), radius: i32) -> Result<()> {
+/// Stops the scripts of a hidden page and frees most of its memory. Not while it plays sound.
+pub fn pause(controller: &ICoreWebView2Controller) -> Result<()> {
+    unsafe {
+        let webview = controller.CoreWebView2()?;
+        let (mut playing, mut paused) = (BOOL::default(), BOOL::default());
+        webview.cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut playing)?;
+        let webview: ICoreWebView2_3 = webview.cast()?;
+        webview.IsSuspended(&mut paused)?;
+        if playing.as_bool() || paused.as_bool() {
+            return Ok(());
+        }
+        webview.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_result, _done| {
+            #[cfg(debug_assertions)]
+            eprintln!("[pause] {_result:?} {_done}");
+            Ok(())
+        })))
+    }
+}
+
+/// Pages are square windows of their own, so CSS cannot round them or show anything above them.
+/// `hole`: left, top, right and bottom of the part to leave out, and the radius of its corners.
+/// All sizes in physical pixels.
+pub fn shape(
+    controller: &ICoreWebView2Controller,
+    size: (i32, i32),
+    radius: i32,
+    hole: Option<([i32; 4], i32)>,
+) -> Result<()> {
     let mut window = HWND::default();
     unsafe {
         controller.ParentWindow(&mut window)?;
-        // Windows owns the region from here on.
         let region = CreateRoundRectRgn(0, 0, size.0 + 1, size.1 + 1, radius * 2, radius * 2);
+        if let Some(([left, top, right, bottom], radius)) = hole {
+            let hole = CreateRoundRectRgn(left, top, right + 1, bottom + 1, radius * 2, radius * 2);
+            CombineRgn(Some(region), Some(region), Some(hole), RGN_DIFF);
+            let _ = DeleteObject(hole.into());
+        }
+        // Windows owns the region from here on.
         SetWindowRgn(window, Some(region), true);
     }
     Ok(())

@@ -42,6 +42,18 @@
     </section>
   </main>
   <div id="page" class="page" hidden></div>
+  <dialog id="adder" aria-labelledby="adder-title">
+    <h2 id="adder-title">Thêm vào MessageNT</h2>
+    <button class="icon close" aria-label="Đóng" title="Đóng"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h3>Tài khoản nhắn tin</h3>
+    <div class="apps"></div>
+    <h3>Trang web</h3>
+    <form>
+      <input class="field" placeholder="Dán địa chỉ, ví dụ trello.com" aria-label="Địa chỉ trang web" autocomplete="off" spellcheck="false">
+      <button class="add" aria-label="Thêm trang web" title="Thêm trang web"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </form>
+    <p role="alert"></p>
+  </dialog>
   <div id="home" class="page" hidden>
     <div class="blocks">
     <section id="weather" aria-label="Giờ và thời tiết">

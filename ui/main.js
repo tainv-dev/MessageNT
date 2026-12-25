@@ -14,7 +14,6 @@ const line = (paths) => `<svg class="line" viewBox="0 0 24 24" aria-hidden="true
 const PLUS = line('<path d="M12 5v14M5 12h14"/>');
 const MORE = line('<path d="M5 12v.01M12 12v.01M19 12v.01" stroke-width="2.6"/>');
 const PHOTO = line('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 9"/>');
-const CLOSE = line('<path d="M6 6l12 12M18 6L6 18"/>');
 const GLOBE = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.500 5 12.500 0 18M12 3c-5 5.500-5 12.500 0 18"/>';
 // Ready-made pictures. An account without a picture shows the first one.
 const glyphs = {
@@ -39,8 +38,6 @@ const colors = {
 const rows = document.querySelector("#accounts");
 let data = { accounts: [], active: null, split: null, unread: {}, tasks: [] };
 let adding = false;
-let choosing = false; // on the accounts page: picking the app or website for a new account
-let problem = ""; // why the typed address was not accepted
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
 let held = null; // the account being dragged in the left column
@@ -159,13 +156,8 @@ function addAccount(service, site) {
   const used = data.accounts.map(colorOf);
   const all = Object.keys(colors);
   const color = all.find((c) => !used.includes(c)) ?? all[used.length % all.length];
-  problem = "";
   return invoke("add", { account: { id, service, name: `${services[service].label} ${n}`, color, ...site } })
-    .catch((e) => {
-      if (!site) return alert(e);
-      problem = e;
-      render();
-    })
+    .then(() => adder.close(), (e) => { problem.textContent = e; })
     .finally(() => { adding = false; });
 }
 
@@ -330,10 +322,7 @@ function removeQuestion(a) {
 function renderAccounts() {
   if (held?.moving) return; // a redraw would take the row out of the user's hand
   fill(rows, groups().map(([key, label, list]) => {
-    const add = iconButton(PLUS, key === "sites" ? "Thêm trang web" : "Thêm tài khoản", () => {
-      choosing = true;
-      showPage("accounts").then(() => focusNew(key === "sites"));
-    });
+    const add = iconButton(PLUS, key === "sites" ? "Thêm trang web" : "Thêm tài khoản", () => openAdder(key === "sites"));
     const group = element("div", "group", element("div", "label", label, add), element("div", "rows", ...list.map(accountButton)));
     group.dataset.key = key;
     return group;
@@ -363,46 +352,43 @@ function accountCard(a) {
   return card;
 }
 
-function choose(open) {
-  choosing = open;
-  problem = "";
-  render();
-  if (open) focusNew();
-  else document.querySelector(".new button")?.focus();
+const adder = document.querySelector("#adder");
+const problem = adder.querySelector("[role=alert]");
+
+// The chat pages lie on top of our own, so they leave a hole where the dialog is.
+function makeRoom() {
+  const { x, y, width, height } = adder.getBoundingClientRect();
+  return invoke("set_hole", { hole: adder.open ? [x, y, width, height] : null }).catch((e) => alert(e));
 }
 
-function focusNew(site) {
-  const first = document.querySelector(site ? ".pick .field" : ".pick button");
-  first?.scrollIntoView({ block: "center" });
-  first?.focus();
+function openAdder(site) {
+  problem.textContent = "";
+  adder.querySelector("input").value = "";
+  adder.showModal();
+  adder.querySelector(site ? "input" : ".apps button").focus();
+  makeRoom();
 }
+
+adder.querySelector(".apps").append(...Object.entries(services).filter(([, s]) => s.icon)
+  .map(([key, s]) => button([icon(s.icon), s.label], () => addAccount(key))));
+adder.querySelector("form").onsubmit = (e) => {
+  e.preventDefault();
+  const typed = adder.querySelector("input").value.trim();
+  if (typed) addSite(typed);
+};
+adder.querySelector(".close").onclick = () => adder.close();
+adder.onclick = (e) => { if (e.target === adder) adder.close(); }; // beside the dialog
+adder.onclose = makeRoom;
+addEventListener("resize", () => { if (adder.open) makeRoom(); });
+// A click on a chat page closes it, but going to another window to copy an address does not.
+addEventListener("blur", () => setTimeout(async () => {
+  if (adder.open && !document.hasFocus() && await appWindow.isFocused()) adder.close();
+}, 100));
 
 function newCard() {
-  const first = !data.accounts.length;
-  if (!choosing && !first) {
-    const start = button(["Thêm tài khoản hoặc trang web"], () => choose(true));
-    start.insertAdjacentHTML("afterbegin", PLUS);
-    return element("li", "new", start);
-  }
-  const apps = Object.entries(services).filter(([, s]) => s.icon).map(([key, s]) => button([icon(s.icon), s.label], () => addAccount(key)));
-  const address = element("input", "field");
-  address.placeholder = "Hoặc dán địa chỉ trang web";
-  address.ariaLabel = "Địa chỉ trang web";
-  address.spellcheck = false;
-  const add = button([], null, "add");
-  add.innerHTML = PLUS;
-  add.ariaLabel = add.title = "Thêm trang web";
-  const form = element("form", "", address, add);
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    if (address.value.trim()) addSite(address.value.trim());
-  };
-  const text = element("p", problem ? "problem" : "", problem || "Thêm tài khoản của app nào?");
-  text.role = "status";
-  const card = element("li", "pick", text, element("div", "", ...apps), form);
-  if (!first) card.append(iconButton(CLOSE, "Huỷ", () => choose(false)));
-  card.onkeydown = (e) => { if (e.key === "Escape" && !first) choose(false); };
-  return card;
+  const start = button([data.accounts.length ? "Thêm tài khoản hoặc trang web" : "Thêm tài khoản đầu tiên"], () => openAdder());
+  start.insertAdjacentHTML("afterbegin", PLUS);
+  return element("li", "new", start);
 }
 
 // While it is open, redraws get an empty stand-in: moving the real one would take the focus away.
@@ -461,7 +447,7 @@ function renderSides() {
 
   const none = data.accounts.length
     ? ["Chưa mở mục nào", "Chọn một mục ở cột bên trái"]
-    : ["Chưa có tài khoản", "Đăng nhập một lần, lần sau mở app là vào thẳng", "Thêm tài khoản", () => showPage("accounts")];
+    : ["Chưa có tài khoản", "Đăng nhập một lần, lần sau mở app là vào thẳng", "Thêm tài khoản", () => openAdder()];
   renderEmpty("#left", left ? offPage(left) : none);
   renderEmpty("#right", right ? offPage(right) : null);
 }
@@ -496,10 +482,7 @@ function renderTheme() {
 
 function update(next) {
   const moved = next.active !== data.active;
-  if (data.page === "accounts" && next.page !== "accounts") {
-    editing = null;
-    choosing = false;
-  }
+  if (data.page === "accounts" && next.page !== "accounts") editing = null;
   data = next;
   render();
   if (moved) rows.querySelector(".open-left")?.scrollIntoView({ block: "nearest" });
