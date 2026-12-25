@@ -300,7 +300,7 @@ function renderNews() {
 
 function renderHome() {
   clearTimeout(timer);
-  $("#home").hidden = $("#scene").hidden = data.page !== "home";
+  $("#home").hidden = data.page !== "home";
   if (data.page !== "home") {
     monthsAhead = 0;
     return;
@@ -313,8 +313,6 @@ function renderHome() {
   timer = setTimeout(renderHome, 60e3 - Date.now() % 60e3); // when the minute changes
 }
 
-// The picture stays where it is and gives way to the text that scrolls over it.
-$("#home").onscroll = () => { $("#scene").style.setProperty("--shown", Math.max(0, 1 - $("#home").scrollTop / 160)); };
 const turn = (to) => { monthsAhead = to; renderClock(); };
 $("#before").onclick = () => turn(monthsAhead - 1);
 $("#after").onclick = () => turn(monthsAhead + 1);

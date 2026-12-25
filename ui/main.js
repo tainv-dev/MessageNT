@@ -35,6 +35,21 @@ const colors = {
   teal: ["Xanh ngọc", "#3ec6a8", "#12798a"],
   pink: ["Hồng", "#ffa3c4", "#d43a86"],
 };
+// Each has the pictures images/<key>-light.webp and -dark.webp: [name, average color of the light one, of the dark one,
+// how much the light one is softened behind the left column, the dark one], as little as keeps the text there at a contrast of 4.5.
+// images/scenes.webp holds the small pictures, in this order.
+const scenes = {
+  lake: ["Hồ Gươm", "#d1d5c4", "#112734", 0.4, 0],
+  lotus: ["Hoa sen", "#d6d8bd", "#122728", 0, 0],
+  terraces: ["Ruộng bậc thang", "#ebdcaf", "#0d3147", 0.1, 0],
+  pine: ["Rừng thông", "#b7c5c1", "#112e2f", 0.7, 0],
+  sea: ["Bờ biển", "#b4dfd0", "#042431", 0, 0],
+  clouds: ["Mây trời", "#e4dde3", "#211b3d", 0, 0],
+  aurora: ["Cực quang", "#e2eff6", "#052334", 0, 0.7],
+  silk: ["Dải lụa", "#d2dcf9", "#0d124c", 0, 0],
+  glass: ["Thuỷ tinh", "#dee6f7", "#122139", 0, 0],
+  paper: ["Giấy cắt lớp", "#f2dfce", "#29140d", 0.2, 0.1],
+};
 const rows = document.querySelector("#accounts");
 let data = { accounts: [], active: null, split: null, unread: {}, tasks: [] };
 let adding = false;
@@ -380,6 +395,20 @@ function renderAccounts() {
   fill(document.querySelector("#side"), sideButton());
 }
 
+const sceneOf = () => (scenes[data.scene] ? data.scene : "lake");
+
+function sceneCard() {
+  const keys = Object.keys(scenes);
+  const choices = keys.map((key, i) => {
+    const small = element("span", "");
+    small.style.backgroundPositionY = `${(i / (keys.length - 1)) * 100}%`;
+    const b = button([small, scenes[key][0]], () => invoke("set_scene", { scene: key }).catch((e) => alert(e)));
+    b.ariaPressed = key === sceneOf();
+    return b;
+  });
+  return element("section", "scenes glass", element("b", "", "Hình nền"), element("p", "", "Mỗi bộ có ảnh riêng cho nền sáng và nền tối"), element("div", "", ...choices));
+}
+
 function element(tag, className, ...content) {
   const e = document.createElement(tag);
   e.className = className;
@@ -462,6 +491,7 @@ function renderPage() {
   const cards = groups().flatMap(([, , list]) => list).map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
   fill(page, [
     element("div", "intro", element("div", "", element("h1", "", "Tài khoản và trang web"), intro), icon("icons/bubbles.svg")),
+    sceneCard(),
     quietCard(),
     element("ul", "", ...cards, newCard()),
   ]);
@@ -525,6 +555,12 @@ function renderTheme() {
   b.innerHTML = `${dark ? MOON : SUN}<span>${dark ? "Nền tối" : "Nền sáng"}</span>`;
   b.ariaLabel = b.title = dark ? "Đổi sang nền sáng" : "Đổi sang nền tối";
   b.onclick = () => invoke("set_theme", { theme: dark ? "light" : "dark" }).catch((e) => alert(e));
+
+  const scene = sceneOf();
+  const style = document.documentElement.style;
+  style.setProperty("--day", `url("images/${scene}-light.webp")`);
+  style.setProperty("--night", `url("images/${scene}-dark.webp")`);
+  ["--day-tone", "--night-tone", "--day-veil", "--night-veil"].forEach((name, i) => style.setProperty(name, scenes[scene][i + 1]));
 }
 
 function update(next) {

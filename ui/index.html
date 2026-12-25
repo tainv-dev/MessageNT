@@ -6,7 +6,6 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="scene" hidden></div>
   <aside data-tauri-drag-region>
     <div id="brand" data-tauri-drag-region><span><img src="icons/bubbles.svg" alt="" draggable="false"></span><b>MessageNT</b></div>
     <button data-page="home" title="Giờ, thời tiết, lịch âm và việc cần làm"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.500l9-8 9 8M6 9.500V21h12V9.500M10 21v-6h4v6"/></svg><span>Trang chủ</span></button>
@@ -118,7 +117,7 @@
         <b>Âm lịch</b> <span id="lunar-day"></span>
       </p>
     </section>
-    <section id="news" aria-label="Thông báo mới">
+    <section id="news" class="glass" aria-label="Thông báo mới">
       <h2>Thông báo mới</h2><button id="seen">Xoá hết</button>
       <p id="hush"></p>
       <ul></ul>

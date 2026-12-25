@@ -197,6 +197,9 @@ struct Data {
     /// Only missing in files saved before this setting existed.
     #[serde(default)]
     theme: Option<Theme>,
+    /// The name of the background pictures, from `scenes` in ui/main.js.
+    #[serde(default)]
+    scene: Option<String>,
     #[serde(default)]
     city: Option<City>,
     #[serde(default)]
@@ -659,6 +662,13 @@ async fn set_theme(app: AppHandle, theme: Theme) -> std::result::Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn set_scene(app: AppHandle, scene: String) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.scene = Some(scene))
+        .map_err(|e| e.to_string())
+}
+
 /// `None` goes back to the chats.
 #[tauri::command]
 async fn show_page(app: AppHandle, page: Option<Page>) -> std::result::Result<(), String> {
@@ -895,7 +905,7 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, customize, move_account, remove, set_on, set_theme, set_slim, pin,
+            state, select, add, customize, move_account, remove, set_on, set_theme, set_scene, set_slim, pin,
             set_ratio, show_page, set_tasks, set_city, set_hole, set_quiet, set_flags,
             news, clear_news, open_news, remind
         ])
