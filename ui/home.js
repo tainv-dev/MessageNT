@@ -32,15 +32,15 @@ function draw(kind, night) {
     ? '<path d="M39 9a20 20 0 1 0 17 29A17 17 0 0 1 39 9z" fill="url(#moon)"/>'
     : '<circle cx="35" cy="29" r="17" fill="url(#sun)"/>';
   const small = `<g transform="translate(25 -2) scale(.72)">${light}</g>`;
-  const drops = '<path d="M22 49l-3 8M33 49l-3 8M44 49l-3 8" stroke="#8fd0ff" stroke-width="3.500" stroke-linecap="round"/>';
+  const drops = '<path d="M22 49l-3 8M33 49l-3 8M44 49l-3 8" class="drops" stroke-width="3.500" stroke-linecap="round"/>';
   const up = `<g transform="translate(0 -6)">${cloud}</g>`;
   const parts = {
     clear: light,
     partly: small + cloud,
     cloud,
-    fog: `${up}<path d="M14 51h34M20 58h26" stroke="#dfe9f8" stroke-width="3.500" stroke-linecap="round"/>`,
+    fog: `${up}<path d="M14 51h34M20 58h26" class="mist" stroke-width="3.500" stroke-linecap="round"/>`,
     rain: up + drops,
-    snow: `${up}<path d="M21 52v.01M32 57v.01M43 52v.01" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>`,
+    snow: `${up}<path d="M21 52v.01M32 57v.01M43 52v.01" class="mist" stroke-width="6" stroke-linecap="round"/>`,
     storm: `${up}<path d="M34 39l-8 12h7l-3 10 11-14h-7l4-8z" fill="url(#sun)"/>`,
   };
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${parts[kind]}</svg>`;
