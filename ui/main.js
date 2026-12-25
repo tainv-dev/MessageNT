@@ -123,6 +123,13 @@ function iconButton(svg, label, onclick) {
   return b;
 }
 
+// Facebook and some websites count unread chats in their title. Zalo and Telegram do not: there the
+// news that came in since the account was last open count.
+function unreadOf({ id }) {
+  const seen = !data.page && (id === data.active || id === data.split);
+  return data.unread[id] || (seen ? 0 : news.filter((n) => n.id === id).reduce((sum, n) => sum + n.count, 0));
+}
+
 function lamp(count) {
   if (!count) return [];
   const s = document.createElement("span");
@@ -266,7 +273,7 @@ function tile(a) {
 
 function accountButton(a) {
   const text = element("span", "text", element("b", "", a.name), ...(a.on && !a.mute ? [] : [element("small", "", a.on ? "Im lặng" : "Đang tắt")]));
-  const b = button([tile(a), text, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "row");
+  const b = button([tile(a), text, ...lamp(unreadOf(a))], () => invoke("select", { id: a.id }), "row");
   const [left, right] = data.page ? [] : [a.id === data.active, a.id === data.split];
   b.dataset.key = a.id;
   b.ariaPressed = !!(left || right);
@@ -426,7 +433,7 @@ function element(tag, className, ...content) {
 }
 
 function accountCard(a) {
-  const count = data.unread[a.id];
+  const count = unreadOf(a);
   const state = !a.on ? "đang tắt" : count ? `${count} tin chưa đọc` : a.mute ? "im lặng" : a.sleeps ? "mở khi cần" : "đang bật";
   const open = button([tile(a), element("b", "", a.name), element("small", "", `${isSite(a) ? hostOf(a) : services[a.service].label}, ${state}`)], () => invoke("select", { id: a.id }), "open");
   open.title = `Mở ${a.name}`;
@@ -754,7 +761,7 @@ window.__TAURI__.event.listen("usage", ({ payload: { ram, cpu, gpu } }) => {
 window.__TAURI__.event.listen("state", (e) => update(e.payload));
 const showNews = (next) => {
   news = next;
-  renderNews();
+  render();
 };
 window.__TAURI__.event.listen("news", (e) => showNews(e.payload));
 invoke("state").then((first) => {
