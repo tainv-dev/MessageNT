@@ -63,6 +63,10 @@ button:active { transform: scale(0.94); }
 .covered .page:not([hidden]) { transition: none; }
 ::view-transition { pointer-events: none; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
+/* The curtain of the themes, see drawCurtain in main.js: one picture lies whole below the other. */
+html:active-view-transition-type(curtain)::view-transition-old(root),
+html:active-view-transition-type(curtain)::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html:active-view-transition-type(rises)::view-transition-old(root) { z-index: 1; }
 @starting-style {
   .row, #side .icon, .lamp { opacity: 0; transform: scale(0.8); }
   .empty { opacity: 0; transform: translateY(8px); }

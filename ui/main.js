@@ -563,8 +563,29 @@ function renderTheme() {
   const b = document.querySelector("#theme");
   b.innerHTML = `${dark ? MOON : SUN}<span>${dark ? "Nền tối" : "Nền sáng"}</span>`;
   b.ariaLabel = b.title = dark ? "Đổi sang nền sáng" : "Đổi sang nền tối";
-  b.onclick = () => document.startViewTransition(() => invoke("set_theme", { theme: dark ? "light" : "dark" }).catch((e) => alert(e)));
+  b.onclick = () => drawCurtain(dark);
   if (pictures.scene !== sceneOf()) showScene(sceneOf());
+}
+
+// The dark theme is a curtain: it falls over the light one, and is pulled up again.
+function drawCurtain(dark) {
+  const theme = dark ? "light" : "dark";
+  const change = document.startViewTransition({
+    update: async () => {
+      await pictures[theme].decode().catch(() => {}); // now, or the cloth would stutter on its way
+      await invoke("set_theme", { theme }).catch((e) => alert(e));
+    },
+    types: ["curtain", dark ? "rises" : "falls"],
+  });
+  change.ready.then(() => {
+    const cloth = document.documentElement.animate({ clipPath: curtain(innerWidth, innerHeight) }, {
+      duration: 1100,
+      direction: dark ? "reverse" : "normal",
+      fill: "both",
+      pseudoElement: `::view-transition-${dark ? "old" : "new"}(root)`,
+    });
+    change.finished.then(() => cloth.cancel()); // or it would also cut the next curtain
+  }, () => {}); // a second click ends the first curtain
 }
 
 // Both pictures of a newly chosen set are decoded before they are shown, or the window would be blank for a moment.
