@@ -70,6 +70,29 @@ struct Account {
     on: bool,
 }
 
+/// A page of our own that takes the place of the chats.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Page {
+    Home,
+    Accounts,
+}
+
+/// Where the weather is shown for.
+#[derive(Clone, Serialize, Deserialize)]
+struct City {
+    name: String,
+    latitude: f64,
+    longitude: f64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Task {
+    id: String,
+    text: String,
+    done: bool,
+}
+
 fn on() -> bool {
     true
 }
@@ -93,11 +116,15 @@ struct Data {
     /// Only missing in files saved before this setting existed.
     #[serde(default)]
     theme: Option<Theme>,
+    #[serde(default)]
+    city: Option<City>,
+    #[serde(default)]
+    tasks: Vec<Task>,
     #[serde(skip_deserializing)]
     unread: HashMap<String, u32>,
-    /// The accounts page is open. The chat pages would cover it, so they are hidden meanwhile.
+    /// The chat pages would cover this, so they are hidden meanwhile.
     #[serde(skip_deserializing)]
-    managing: bool,
+    page: Option<Page>,
 }
 
 impl Data {
@@ -296,7 +323,7 @@ fn layout(app: &AppHandle) -> Result<()> {
     let scale = window.scale_factor()?;
     let size = window.inner_size()?.to_logical::<f64>(scale);
     let data = app.state::<Store>().data.lock().unwrap().clone();
-    let window_visible = window.is_visible()? && !data.managing;
+    let window_visible = window.is_visible()? && data.page.is_none();
     let sidebar = sidebar(data.slim, size.width);
     let width = size.width - sidebar - GAP;
     let height = (size.height - TOPBAR - GAP).max(1.0);
@@ -350,7 +377,7 @@ fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
     let store = app.state::<Store>();
     // Already open on the right: go there instead of showing it twice.
     if id.is_some() && store.data.lock().unwrap().split.as_deref() == id {
-        store.update(app, |data| data.managing = false)?;
+        store.update(app, |data| data.page = None)?;
         layout(app)?;
         if let Some(webview) = id.and_then(|id| app.get_webview(id)) {
             webview.set_focus()?;
@@ -358,7 +385,7 @@ fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
         return Ok(());
     }
     store.update(app, |data| {
-        data.managing = false;
+        data.page = None;
         if id.is_none_or(|id| data.has(id)) {
             data.open(id.map(Into::into));
         }
@@ -404,12 +431,27 @@ async fn set_theme(app: AppHandle, theme: Theme) -> std::result::Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
-/// Opens or closes the accounts page.
+/// `None` goes back to the chats.
 #[tauri::command]
-async fn manage(app: AppHandle, open: bool) -> std::result::Result<(), String> {
+async fn show_page(app: AppHandle, page: Option<Page>) -> std::result::Result<(), String> {
     app.state::<Store>()
-        .update(&app, |data| data.managing = open)
+        .update(&app, |data| data.page = page)
         .and_then(|_| layout(&app))
+        .map_err(|e| e.to_string())
+}
+
+// Not async on purpose: these run one after the other, so two quick changes are saved in order.
+#[tauri::command]
+fn set_tasks(app: AppHandle, tasks: Vec<Task>) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.tasks = tasks)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_city(app: AppHandle, city: City) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.city = Some(city))
         .map_err(|e| e.to_string())
 }
 
@@ -564,7 +606,7 @@ fn main() {
         }))
         .invoke_handler(tauri::generate_handler![
             state, select, add, customize, move_account, remove, set_on, set_theme, set_slim, pin,
-            set_ratio, manage
+            set_ratio, show_page, set_tasks, set_city
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

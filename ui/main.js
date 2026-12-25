@@ -33,7 +33,7 @@ const colors = {
   teal: ["Xanh ngọc", "#3ec6a8", "#12798a"],
   pink: ["Hồng", "#ffa3c4", "#d43a86"],
 };
-let data = { accounts: [], active: null, split: null, unread: {} };
+let data = { accounts: [], active: null, split: null, unread: {}, tasks: [] };
 let adding = false;
 let choosing = false; // on the accounts page: picking the app for a new account
 let dragging = false;
@@ -144,7 +144,7 @@ function edit(what, account) {
   render();
 }
 
-const manage = (open) => invoke("manage", { open }).catch((e) => alert(e));
+const showPage = (page) => invoke("show_page", { page }).catch((e) => alert(e));
 
 function setOn(a, on) {
   if (switching.has(a.id)) return;
@@ -167,7 +167,7 @@ const pin = (id) => invoke("pin", { id }).catch((e) => alert(e));
 
 function sideButton() {
   const open = data.accounts.find((a) => a.id === data.active);
-  if (data.managing || (!data.split && (!open || data.accounts.length < 2))) return [];
+  if (data.page || (!data.split && (!open || data.accounts.length < 2))) return [];
   const b = iconButton(SIDE, data.split ? "Bỏ chia đôi" : `Mở ${open.name} ở bên phải`, () => pin(data.split ? null : open.id));
   b.ariaPressed = !!data.split;
   return [b];
@@ -183,14 +183,14 @@ function tile(a) {
 function accountButton(a) {
   const text = element("span", "text", element("b", "", a.name), element("small", "", a.on ? services[a.service].label : "Đang tắt"));
   const b = button([tile(a), text, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "row");
-  const [left, right] = data.managing ? [] : [a.id === data.active, a.id === data.split];
+  const [left, right] = data.page ? [] : [a.id === data.active, a.id === data.split];
   b.dataset.key = a.id;
   b.ariaPressed = !!(left || right);
   b.classList.toggle("open-left", !!left);
   b.classList.toggle("open-right", !!right);
   b.classList.toggle("off", !a.on);
   b.title = `${a.name}${right ? ", đang mở bên phải" : ""}. Bấm đúp để đổi tên, màu và ảnh, kéo để đổi chỗ`;
-  b.ondblclick = () => { edit("look", a); manage(true); };
+  b.ondblclick = () => { edit("look", a); showPage("accounts"); };
   return b;
 }
 
@@ -287,7 +287,7 @@ function removeQuestion(a) {
   div.className = "question";
   div.role = "alertdialog";
   div.ariaLabel = `Xoá ${a.name}`;
-  div.onkeydown = (e) => e.key === "Escape" && edit(null);
+  div.onkeydown = (e) => { if (e.key === "Escape") edit(null); };
   div.append(text, element("div", "buttons", cancel, remove));
   return div;
 }
@@ -296,7 +296,7 @@ function renderAccounts() {
   if (held?.moving) return; // a redraw would take the row out of the user's hand
   const list = data.accounts;
   fill(document.querySelector("#accounts"), list.map(accountButton));
-  const at = data.managing ? -1 : list.findIndex((a) => a.id === data.active);
+  const at = data.page ? -1 : list.findIndex((a) => a.id === data.active);
   const thumb = document.querySelector("#thumb");
   thumb.style.opacity = at < 0 ? 0 : 1;
   if (at >= 0) thumb.style.transform = `translateY(${at * STEP}px)`;
@@ -337,7 +337,7 @@ function newCard() {
   const apps = Object.entries(services).map(([key, s]) => button([icon(s.icon), s.label], () => addAccount(key)));
   const card = element("li", "pick", element("p", "", "Thêm tài khoản của app nào?"), element("div", "", ...apps));
   if (!first) card.append(button(["Huỷ"], () => choose(false)));
-  card.onkeydown = (e) => e.key === "Escape" && !first && choose(false);
+  card.onkeydown = (e) => { if (e.key === "Escape" && !first) choose(false); };
   return card;
 }
 
@@ -359,9 +359,9 @@ function editCard() {
 
 function renderPage() {
   const page = document.querySelector("#page");
-  page.hidden = !data.managing;
-  document.querySelector("main").hidden = data.managing;
-  if (!data.managing) return;
+  page.hidden = data.page !== "accounts";
+  document.querySelector("main").hidden = !!data.page;
+  if (page.hidden) return;
   const intro = element("p", "", "Tắt tài khoản chưa cần để nhẹ máy, lúc tắt sẽ không báo tin. Bật lại là dùng tiếp, không phải đăng nhập.");
   const cards = data.accounts.map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
   fill(page, [
@@ -377,11 +377,14 @@ function render() {
   fold.hidden = narrow.matches;
   fold.ariaLabel = fold.title = slim ? "Mở rộng cột trái" : "Thu gọn cột trái";
   fold.onclick = () => invoke("set_slim", { slim: !data.slim }).catch((e) => alert(e));
-  const m = document.querySelector("#manage");
-  m.ariaPressed = !!data.managing;
-  m.onclick = () => manage(!data.managing);
+  for (const b of document.querySelectorAll("footer [data-page]")) {
+    const open = data.page === b.dataset.page;
+    b.ariaPressed = open;
+    b.onclick = () => showPage(open ? null : b.dataset.page);
+  }
   renderAccounts();
   renderPage();
+  renderHome();
   renderTheme();
   renderSides();
 }
@@ -394,7 +397,7 @@ function renderSides() {
 
   const none = data.accounts.length
     ? ["Chưa mở tài khoản nào", "Chọn một tài khoản ở cột bên trái"]
-    : ["Chưa có tài khoản", "Đăng nhập một lần, lần sau mở app là vào thẳng", "Thêm tài khoản", () => manage(true)];
+    : ["Chưa có tài khoản", "Đăng nhập một lần, lần sau mở app là vào thẳng", "Thêm tài khoản", () => showPage("accounts")];
   renderEmpty("#left", left ? offPage(left) : none);
   renderEmpty("#right", right ? offPage(right) : null);
 }
@@ -429,7 +432,7 @@ function renderTheme() {
 
 function update(next) {
   const moved = next.active !== data.active;
-  if (data.managing && !next.managing) {
+  if (data.page === "accounts" && next.page !== "accounts") {
     editing = null;
     choosing = false;
   }
