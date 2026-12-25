@@ -67,6 +67,9 @@ struct Account {
     /// Opens when it is first looked at, and is paused after `SLEEP_AFTER` out of sight.
     #[serde(default)]
     sleeps: bool,
+    /// Shows no notifications of its own and is not heard while out of sight.
+    #[serde(default)]
+    mute: bool,
 }
 
 impl Account {
@@ -113,6 +116,62 @@ struct Task {
     id: String,
     text: String,
     done: bool,
+    /// When to remind, in local time like "2026-12-31T09:00". Worked out and watched by ui/remind.js.
+    #[serde(default)]
+    at: Option<String>,
+    /// Reminds again on this lunar day.
+    #[serde(default)]
+    lunar: Option<LunarDay>,
+    /// The reminder for `at` was shown.
+    #[serde(default)]
+    rung: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct LunarDay {
+    day: u8,
+    /// `None`: every month.
+    month: Option<u8>,
+}
+
+/// The daily hours without notifications, in minutes since midnight.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Quiet {
+    from: u16,
+    to: u16,
+}
+
+impl Quiet {
+    fn covers(self, minute: u16) -> bool {
+        if self.from <= self.to {
+            (self.from..self.to).contains(&minute)
+        } else {
+            minute >= self.from || minute < self.to
+        }
+    }
+}
+
+/// A notification of an account. Never written to disk: it holds what people wrote.
+#[derive(Clone, Serialize)]
+struct News {
+    key: u32,
+    /// The account.
+    id: String,
+    title: String,
+    body: String,
+    /// Milliseconds since 1970.
+    at: u64,
+    /// How many came from the same chat; only the newest is kept.
+    count: u32,
+}
+
+/// Puts the newest first.
+fn add_news(all: &mut Vec<News>, mut new: News) {
+    if let Some(i) = all.iter().position(|n| n.id == new.id && n.title == new.title) {
+        new.count += all.remove(i).count;
+    }
+    all.insert(0, new);
+    all.truncate(30);
 }
 
 fn on() -> bool {
@@ -142,6 +201,8 @@ struct Data {
     city: Option<City>,
     #[serde(default)]
     tasks: Vec<Task>,
+    #[serde(default)]
+    quiet: Option<Quiet>,
     #[serde(skip_deserializing)]
     unread: HashMap<String, u32>,
     /// The chat pages would cover this, so they are hidden meanwhile.
@@ -153,6 +214,15 @@ struct Data {
 }
 
 impl Data {
+    fn quiet_now(&self) -> bool {
+        self.quiet.is_some_and(|q| q.covers(native::minute_of_day()))
+    }
+
+    /// Whether the account may not disturb now.
+    fn silent(&self, id: &str) -> bool {
+        self.quiet_now() || self.accounts.iter().any(|a| a.id == id && a.mute)
+    }
+
     fn has(&self, id: &str) -> bool {
         self.accounts.iter().any(|a| a.id == id)
     }
@@ -210,6 +280,7 @@ impl Data {
 struct Store {
     file: PathBuf,
     data: Mutex<Data>,
+    news: Mutex<Vec<News>>,
 }
 
 impl Store {
@@ -222,6 +293,12 @@ impl Store {
         fs::rename(&tmp, &self.file)?;
         app.emit_to("ui", "state", &*data)?;
         Ok(())
+    }
+
+    fn change_news(&self, app: &AppHandle, change: impl FnOnce(&mut Vec<News>)) {
+        let mut news = self.news.lock().unwrap();
+        change(&mut news);
+        let _ = app.emit_to("ui", "news", &*news);
     }
 }
 
@@ -405,6 +482,22 @@ fn split_at(width: f64, ratio: f64) -> (f64, f64) {
     (left, left + GAP)
 }
 
+/// News of an account is read once the account is on the screen. Also called before leaving it:
+/// something may have come in meanwhile.
+fn drop_read_news(app: &AppHandle) {
+    let store = app.state::<Store>();
+    let data = store.data.lock().unwrap().clone();
+    let window = app.get_window("main");
+    let chats = data.page.is_none() && window.is_some_and(|w| w.is_visible().unwrap_or(false));
+    let read = |n: &News| {
+        let id = Some(&n.id);
+        !data.has(&n.id) || (chats && (data.active.as_ref() == id || data.split.as_ref() == id))
+    };
+    if store.news.lock().unwrap().iter().any(read) {
+        store.change_news(app, |news| news.retain(|n| !read(n)));
+    }
+}
+
 /// Shows the active account below the top bar, and the split one beside it. Hides the others.
 /// Hidden pages keep running, so they still receive messages.
 fn layout(app: &AppHandle) -> Result<()> {
@@ -417,6 +510,8 @@ fn layout(app: &AppHandle) -> Result<()> {
     let width = size.width - sidebar - GAP;
     let height = (size.height - TOPBAR - GAP).max(1.0);
     let (left, right) = split_at(width, data.ratio.unwrap_or(0.5));
+    let quiet = data.quiet_now();
+    drop_read_news(app);
     for account in &data.accounts {
         let id = Some(&account.id);
         let place = if data.split.as_ref() == id {
@@ -453,21 +548,28 @@ fn layout(app: &AppHandle) -> Result<()> {
         } else {
             webview.hide()?;
         }
+        let muted = !visible && (quiet || account.mute);
         webview.with_webview(move |w| {
             let _ = native::set_low_memory(&w.controller(), !visible);
+            let _ = native::set_muted(&w.controller(), muted);
         })?;
     }
     Ok(())
 }
 
-/// Pauses websites nobody has looked at for a while. They wake up by themselves when they are shown,
+/// Starts and ends the quiet hours. Pauses websites nobody has looked at for a while. They wake up by themselves when they are shown,
 /// with everything still in place, even half-written text.
 fn keep_time(app: AppHandle) {
     let mut unseen: HashMap<String, u32> = HashMap::new();
+    let mut quiet = false;
     loop {
         std::thread::sleep(TICK);
         let Some(window) = app.get_window("main") else { continue };
         let data = app.state::<Store>().data.lock().unwrap().clone();
+        if data.quiet_now() != quiet {
+            quiet = !quiet;
+            let _ = layout(&app); // turns the sound of the pages off or on
+        }
         let chats = data.page.is_none() && window.is_visible().unwrap_or(true);
         for account in data.accounts.iter().filter(|a| a.sleeps) {
             let id = Some(&account.id);
@@ -495,6 +597,7 @@ fn show_window(app: &AppHandle) {
 
 /// `None` shows our own "no account yet" page instead of an account.
 fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
+    drop_read_news(app);
     let store = app.state::<Store>();
     // Already open on the right: go there instead of showing it twice.
     if id.is_some() && store.data.lock().unwrap().split.as_deref() == id {
@@ -559,6 +662,7 @@ async fn set_theme(app: AppHandle, theme: Theme) -> std::result::Result<(), Stri
 /// `None` goes back to the chats.
 #[tauri::command]
 async fn show_page(app: AppHandle, page: Option<Page>) -> std::result::Result<(), String> {
+    drop_read_news(&app);
     app.state::<Store>()
         .update(&app, |data| data.page = page)
         .and_then(|_| layout(&app))
@@ -571,6 +675,60 @@ fn set_tasks(app: AppHandle, tasks: Vec<Task>) -> std::result::Result<(), String
     app.state::<Store>()
         .update(&app, |data| data.tasks = tasks)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_quiet(app: AppHandle, quiet: Option<Quiet>) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.quiet = quiet)
+        .and_then(|_| layout(&app))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_flags(app: AppHandle, id: String, mute: bool, sleeps: bool) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| {
+            if let Some(account) = data.accounts.iter_mut().find(|a| a.id == id) {
+                account.mute = mute;
+                account.sleeps = sleeps;
+            }
+        })
+        .and_then(|_| layout(&app))
+        .map_err(|e| e.to_string())?;
+    if !sleeps {
+        open_late(&app, id); // it may not have been looked at yet, but is to bring news from now on
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn news(store: State<Store>) -> Vec<News> {
+    store.news.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn clear_news(app: AppHandle) {
+    app.state::<Store>().change_news(&app, Vec::clear);
+}
+
+/// Opens the account and the chat the notification is about.
+#[tauri::command]
+fn open_news(app: AppHandle, id: String, key: u32) {
+    native::open_notification(&app, id, key);
+}
+
+/// Shows a reminder of the to-do list. A click on it opens the home page.
+#[tauri::command]
+fn remind(app: AppHandle, text: String, when: String) -> std::result::Result<(), String> {
+    let clicked = move || {
+        let inner = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = inner.state::<Store>().update(&inner, |data| data.page = Some(Page::Home));
+            show_window(&inner);
+        });
+    };
+    native::toast(&text, &when, "Việc cần làm", true, clicked).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -738,7 +896,8 @@ fn main() {
         }))
         .invoke_handler(tauri::generate_handler![
             state, select, add, customize, move_account, remove, set_on, set_theme, set_slim, pin,
-            set_ratio, show_page, set_tasks, set_city, set_hole
+            set_ratio, show_page, set_tasks, set_city, set_hole, set_quiet, set_flags,
+            news, clear_news, open_news, remind
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -755,6 +914,7 @@ fn main() {
             app.manage(Store {
                 file,
                 data: Mutex::new(data),
+                news: Mutex::default(),
             });
             native::register_app_id()?;
 
@@ -861,6 +1021,7 @@ mod tests {
             url: None,
             icon: None,
             sleeps: false,
+            mute: false,
         }
     }
 
@@ -935,6 +1096,34 @@ mod tests {
         assert_eq!(go("a", 0), "abc");
         assert_eq!(go("b", 9), "acb");
         assert_eq!(go("gone", 0), "acb");
+    }
+
+    #[test]
+    fn quiet_hours_may_run_past_midnight() {
+        let night = Quiet { from: 22 * 60, to: 7 * 60 };
+        assert_eq!([1319, 1320, 0, 419, 420].map(|m| night.covers(m)), [false, true, true, true, false]);
+        let noon = Quiet { from: 720, to: 780 };
+        assert_eq!([719, 720, 779, 780].map(|m| noon.covers(m)), [false, true, true, false]);
+    }
+
+    #[test]
+    fn news_of_one_chat_stays_one_entry() {
+        let new = |key, title: &str| News {
+            key,
+            id: "a".into(),
+            title: title.into(),
+            body: key.to_string(),
+            at: 0,
+            count: 1,
+        };
+        let mut all = Vec::new();
+        for (key, title) in [(1, "An"), (2, "Mai"), (3, "An")] {
+            add_news(&mut all, new(key, title));
+        }
+        let seen: Vec<_> = all.iter().map(|n| (n.key, n.count)).collect();
+        assert_eq!(seen, [(3, 2), (2, 1)]);
+        (10..90).for_each(|key| add_news(&mut all, new(key, &key.to_string())));
+        assert_eq!((all.len(), all[0].key), (30, 89));
     }
 
     #[test]

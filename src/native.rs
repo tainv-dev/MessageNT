@@ -6,6 +6,7 @@ use std::{
     collections::BTreeMap,
     rc::Rc,
     sync::atomic::{AtomicU32, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager, Url};
 use webview2_com::{
@@ -29,6 +30,7 @@ use windows::{
         System::{
             Com::IStream,
             Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
+            SystemInformation::GetLocalTime,
         },
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
@@ -68,6 +70,16 @@ pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) -> Result
                 COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
             })
     }
+}
+
+pub fn set_muted(controller: &ICoreWebView2Controller, muted: bool) -> Result<()> {
+    unsafe { controller.CoreWebView2()?.cast::<ICoreWebView2_8>()?.SetIsMuted(muted) }
+}
+
+/// Local time.
+pub fn minute_of_day() -> u16 {
+    let now = unsafe { GetLocalTime() };
+    now.wHour * 60 + now.wMinute
 }
 
 /// Stops the scripts of a hidden page and frees most of its memory. Not while it plays sound.
@@ -263,20 +275,21 @@ pub fn hook_notifications(
             data.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone())
         };
         let name = name.unwrap_or_default();
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+        let silent = {
+            let store = app.state::<crate::Store>();
+            let news = crate::News { key, id: id.clone(), title: title.clone(), body: body.clone(), at, count: 1 };
+            store.change_news(&app, |all| crate::add_news(all, news));
+            let silent = store.data.lock().unwrap().silent(&id);
+            silent
+        };
         let from = match account.service {
             Service::Web => name,
             service => format!("{service:?} · {name}"),
         };
-        toast(&title, &body, &from, move || {
-            let (app, id) = (app.clone(), id.clone());
-            let _ = app.clone().run_on_main_thread(move || {
-                let _ = crate::activate(&app, Some(&id));
-                show_window(&app);
-                if let Some(n) = SHOWN.with_borrow_mut(|shown| shown.remove(&key)) {
-                    let _ = unsafe { n.ReportClicked() };
-                }
-            });
-        })?;
+        if !silent {
+            toast(&title, &body, &from, false, move || open_notification(&app, id.clone(), key))?;
+        }
         // Only after ours is up: if it failed, WebView2 still shows its own.
         unsafe {
             args.SetHandled(true)?;
@@ -292,12 +305,28 @@ pub fn hook_notifications(
     }
 }
 
-fn toast(title: &str, body: &str, from: &str, clicked: impl Fn() + Send + 'static) -> Result<()> {
+/// Opens the account, and tells its page about the click so that it opens the chat.
+pub fn open_notification(app: &AppHandle, id: String, key: u32) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = crate::activate(&handle, Some(&id));
+        show_window(&handle);
+        if let Some(n) = SHOWN.with_borrow_mut(|shown| shown.remove(&key)) {
+            let _ = unsafe { n.ReportClicked() };
+        }
+    });
+}
+
+/// `long`: stays for 25 seconds instead of 5.
+pub fn toast(title: &str, body: &str, from: &str, long: bool, clicked: impl Fn() + Send + 'static) -> Result<()> {
     let xml = ToastNotificationManager::GetTemplateContent(ToastTemplateType::ToastText04)?;
     let lines = xml.GetElementsByTagName(&HSTRING::from("text"))?;
     for (i, text) in [title, body, from].iter().enumerate() {
         let node = xml.CreateTextNode(&HSTRING::from(*text))?;
         lines.Item(i as u32)?.AppendChild(&node)?;
+    }
+    if long {
+        xml.DocumentElement()?.SetAttribute(&HSTRING::from("duration"), &HSTRING::from("long"))?;
     }
     let toast = ToastNotification::CreateToastNotification(&xml)?;
     toast.Activated(&TypedEventHandler::new(move |_, _| {

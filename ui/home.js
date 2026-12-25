@@ -1,13 +1,15 @@
 // The home page: clock, weather, lunar calendar and to-do list. Uses the helpers of main.js.
 const $ = (selector) => document.querySelector(selector);
 const X = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const BELL = `<svg class="line" viewBox="0 0 24 24" aria-hidden="true">${$("#bell svg").innerHTML}</svg>`;
 const FRESH = 15 * 60e3; // the weather service has new numbers every 15 minutes
 let monthsAhead = 0; // the month shown in the calendar, counted from this one
 let weather = null; // { place, at, current, daily }
 let loading = false;
 let failed = false;
-let picking = false; // the city search is open
 let searches = 0;
+let changing = null; // id of the to-do item in the form
+let news = []; // newest first
 let timer;
 
 // WMO weather codes: [text, drawing, sky]
@@ -88,18 +90,15 @@ async function loadWeather() {
 function renderWeather() {
   const { city } = data;
   const known = weather && weather.place === placeOf(city) ? weather : null;
-  const search = picking || !city;
-  $("#place").hidden = !search;
-  $("#place .close").hidden = !city;
-  $("#outside").hidden = search;
-  $("#art").hidden = search;
-  $("#forecast").hidden = search || !known;
+  $("#choose").hidden = !!city;
+  $("#outside").hidden = $("#art").hidden = !city;
+  $("#forecast").hidden = !known;
   const box = $("#weather");
   const hour = new Date().getHours();
   box.className = hour >= 6 && hour < 18 ? "clear" : "clear night";
   $("#art").innerHTML = draw("clear", hour < 6 || hour >= 18);
   $("#source").textContent = "";
-  if (search) return;
+  if (!city) return;
   $("#city span").textContent = city.name;
   $("#retry").hidden = !failed;
   if (!known) {
@@ -133,12 +132,11 @@ function renderWeather() {
   }));
 }
 
-function pickCity(open) {
-  picking = open;
+function pickCity() {
   $("#place input").value = "";
   $("#found").replaceChildren();
-  renderWeather();
-  (open ? $("#place input") : $("#city")).focus();
+  $("#place").showModal();
+  $("#place input").focus();
 }
 
 async function searchCity() {
@@ -157,7 +155,7 @@ async function searchCity() {
     show(...results.map(({ name, admin1, country, latitude, longitude }) => {
       const area = [admin1, country].filter((part) => part && part !== name).join(", ");
       const choice = button([element("b", "", name), element("small", "", area)], () => {
-        invoke("set_city", { city: { name, latitude, longitude } }).then(() => pickCity(false), (e) => alert(e));
+        invoke("set_city", { city: { name, latitude, longitude } }).then(() => $("#place").close(), (e) => alert(e));
       });
       choice.type = "button"; // a submit button would choose the first city, see onsubmit
       return choice;
@@ -202,6 +200,7 @@ function renderTasks() {
   const { tasks } = data;
   const left = tasks.filter((t) => !t.done).length;
   $("#left-to-do").textContent = !tasks.length ? "" : left ? `Còn ${left}` : "Xong hết";
+  if (changing && !tasks.some((t) => t.id === changing)) editTask(null);
   fill($("#tasks ul"), tasks.map((task) => {
     const change = () => saveTasks(data.tasks.map((t) => (t.id === task.id ? { ...t, done: !t.done } : t)));
     const tick = button([], change, "tick");
@@ -210,8 +209,95 @@ function renderTasks() {
     tick.ariaChecked = task.done;
     tick.ariaLabel = task.text;
     const remove = iconButton(X, "Xoá", () => saveTasks(data.tasks.filter((t) => t.id !== task.id)));
-    const item = element("li", "", tick, element("p", "", task.text), remove);
+    const edit = iconButton(BELL, "Sửa và đặt giờ nhắc", () => editTask(task));
+    const text = element("p", "", task.text);
+    const when = reminderText(task, new Date());
+    if (when) text.append(element("small", task.rung ? "rung" : "", when));
+    const item = element("li", "", tick, text, edit, remove);
     item.dataset.key = task.id;
+    return item;
+  }));
+}
+
+// Puts an item into the form above the list; null empties the form for a new one.
+function editTask(task) {
+  changing = task?.id ?? null;
+  $("#tasks .field").value = task?.text ?? "";
+  $("#tasks [role=alert]").textContent = "";
+  $("#tasks .add path").setAttribute("d", task ? "M6 12.500l4 4 8-9" : "M12 5v14M5 12h14");
+  openWhen(!!task, task);
+  if (task) $("#tasks .field").focus();
+}
+
+// Starts at the item's own time, or at the next full hour.
+function openWhen(open, task) {
+  $("#when").hidden = !open;
+  $("#bell").ariaPressed = open;
+  if (!open) return;
+  const next = new Date(Date.now() + 36e5);
+  const at = (!task?.rung && task?.at) || `${stamp(next).slice(0, 14)}00`;
+  const { day, month } = task?.lunar ?? { day: lunarOf(next).day, month: null };
+  $("#repeat").value = !task?.lunar ? "once" : month ? "year" : "month";
+  $("#on-date").value = at.slice(0, 10);
+  $("#on-time").value = at.slice(11);
+  $("#on-day").value = day;
+  $("#on-month").value = month ?? lunarOf(next).month;
+  showWhen();
+}
+
+function showWhen() {
+  const kind = $("#repeat").value;
+  $("#on-date").hidden = kind !== "once";
+  $("#on-day").hidden = kind === "once";
+  $("#on-month").hidden = kind !== "year";
+}
+
+// What the form says about reminding, or a text about what is wrong.
+function readWhen(now) {
+  if ($("#when").hidden) return { at: null, lunar: null, rung: false };
+  const [kind, date, time] = [$("#repeat").value, $("#on-date").value, $("#on-time").value];
+  if (!time || (kind === "once" && !date)) return "Chọn đủ ngày và giờ nhắc";
+  if (kind === "once") return new Date(`${date}T${time}`) > now ? { at: `${date}T${time}`, lunar: null, rung: false } : "Giờ nhắc này đã qua";
+  const lunar = { day: +$("#on-day").value, month: kind === "year" ? +$("#on-month").value : null };
+  return { at: nextLunar(lunar, time, now), lunar, rung: false };
+}
+
+// Runs all the time, also while the window is hidden or another page is open.
+function checkReminders() {
+  const now = new Date();
+  const { due, tasks } = ring(data.tasks, now);
+  if (!due.length) return;
+  saveTasks(tasks); // first, or a failing notification would come again and again
+  for (const task of due) invoke("remind", { text: task.text, when: `Đã hẹn: ${whenText(task.at, now)}` }).catch((e) => alert(e));
+}
+
+function newsTime(at) {
+  const [now, then] = [new Date(), new Date(at)];
+  const minutes = Math.floor((now - then) / 6e4);
+  if (minutes < 1) return "Vừa xong";
+  if (minutes < 60) return `${minutes} phút`;
+  return now.toDateString() === then.toDateString()
+    ? then.toLocaleTimeString("vi", { hour: "2-digit", minute: "2-digit" })
+    : `${then.getDate()}/${then.getMonth() + 1}`;
+}
+
+function renderNews() {
+  const known = news.flatMap((n) => { const a = data.accounts.find((a) => a.id === n.id); return a ? [[n, a]] : []; });
+  $("#nothing").hidden = !!known.length;
+  $("#seen").hidden = !known.length;
+  const { quiet } = data;
+  const now = new Date().getHours() * 60 + new Date().getMinutes();
+  const hush = quiet && (quiet.from <= quiet.to ? now >= quiet.from && now < quiet.to : now >= quiet.from || now < quiet.to);
+  $("#hush").hidden = !hush;
+  if (hush) $("#hush").textContent = `Đang không làm phiền đến ${clock(quiet.to)}`;
+  fill($("#news ul"), known.map(([n, a]) => {
+    const text = element("span", "words",
+      element("b", "", n.title || a.name), element("time", "", newsTime(n.at)),
+      element("small", "", n.count > 1 ? `${n.count} tin. ${n.body}` : n.body));
+    const open = button([tile(a), text], () => invoke("open_news", { id: n.id, key: n.key }).catch((e) => alert(e)), "entry");
+    open.title = `Mở ${a.name}`;
+    const item = element("li", "", open);
+    item.dataset.key = `${n.id} ${n.title}`;
     return item;
   }));
 }
@@ -220,12 +306,12 @@ function renderHome() {
   clearTimeout(timer);
   $("#home").hidden = data.page !== "home";
   if (data.page !== "home") {
-    picking = false;
     monthsAhead = 0;
     return;
   }
   renderClock();
   renderTasks();
+  renderNews();
   renderWeather();
   loadWeather();
   timer = setTimeout(renderHome, 60e3 - Date.now() % 60e3); // when the minute changes
@@ -235,17 +321,32 @@ const turn = (to) => { monthsAhead = to; renderClock(); };
 $("#before").onclick = () => turn(monthsAhead - 1);
 $("#after").onclick = () => turn(monthsAhead + 1);
 $("#today").onclick = () => turn(0);
-$("#city").onclick = () => pickCity(true);
+$("#city").onclick = $("#choose").onclick = pickCity;
 $("#retry").onclick = loadWeather;
 $("#place input").oninput = searchCity;
-$("#place .close").onclick = () => pickCity(false);
-$("#place").onkeydown = (e) => { if (e.key === "Escape" && data.city) pickCity(false); }; // returning false would block the key
-$("#place").onsubmit = (e) => { e.preventDefault(); $("#found button")?.click(); };
+$("#place .close").onclick = () => $("#place").close();
+$("#place").onclick = (e) => { if (e.target === $("#place")) $("#place").close(); }; // beside the dialog
+$("#place").onclose = () => { searches++; }; // an answer on its way must not show next time
+$("#place form").onsubmit = (e) => { e.preventDefault(); $("#found button")?.click(); };
 $("#tasks form").onsubmit = (e) => {
   e.preventDefault();
-  const field = $("#tasks input");
-  const text = field.value.trim();
+  const text = $("#tasks .field").value.trim();
   if (!text) return;
-  field.value = "";
-  saveTasks([{ id: crypto.randomUUID(), text, done: false }, ...data.tasks]);
+  const when = readWhen(new Date());
+  if (typeof when === "string") {
+    $("#tasks [role=alert]").textContent = when;
+    return;
+  }
+  const id = changing;
+  editTask(null);
+  saveTasks(id
+    ? data.tasks.map((t) => (t.id === id ? { ...t, text, ...when } : t))
+    : [{ id: crypto.randomUUID(), text, done: false, ...when }, ...data.tasks]);
 };
+$("#tasks form").onkeydown = (e) => { if (e.key === "Escape") editTask(null); };
+$("#bell").onclick = () => openWhen($("#when").hidden, data.tasks.find((t) => t.id === changing));
+$("#repeat").onchange = showWhen;
+$("#on-day").append(...Array.from({ length: 30 }, (_, i) => new Option(lunarDay(i + 1), i + 1)));
+$("#on-month").append(...Array.from({ length: 12 }, (_, i) => new Option(`tháng ${i + 1}`, i + 1)));
+$("#seen").onclick = () => invoke("clear_news").catch((e) => alert(e));
+editTask(null);

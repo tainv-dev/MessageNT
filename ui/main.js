@@ -166,6 +166,9 @@ function edit(what, account) {
   render();
 }
 
+const clock = (minute) => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
+const minuteOf = (text) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3));
+
 const showPage = (page) => invoke("show_page", { page }).catch((e) => alert(e));
 
 function setOn(a, on) {
@@ -174,6 +177,37 @@ function setOn(a, on) {
   invoke("set_on", { id: a.id, on })
     .catch((e) => alert(e))
     .finally(() => switching.delete(a.id));
+}
+
+// A line of text with a small switch at its end.
+function option(text, hint, on, onclick) {
+  const b = button([element("span", "", text), element("i", "")], onclick, "option");
+  b.title = hint;
+  b.setAttribute("role", "switch");
+  b.ariaChecked = on;
+  return b;
+}
+
+// The daily hours without notifications. The fields read `data` when they change: the elements
+// outlive a redraw.
+function quietCard() {
+  const { quiet } = data;
+  const save = (next) => invoke("set_quiet", { quiet: next }).catch((e) => alert(e));
+  const field = (key, label) => {
+    const f = element("input", "field");
+    f.type = "time";
+    f.ariaLabel = label;
+    f.setAttribute("value", clock(quiet[key]));
+    f.onchange = () => { if (f.value) save({ ...data.quiet, [key]: minuteOf(f.value) }); };
+    return f;
+  };
+  const times = quiet ? [element("div", "times", "Từ", field("from", "Bắt đầu lúc"), "đến", field("to", "Kết thúc lúc"))] : [];
+  const text = element("p", "", element("b", "", "Không làm phiền mỗi ngày"), "Không hiện thông báo, không kêu. Tin vẫn nằm ở trang chủ, lời nhắc việc vẫn hiện");
+  const b = button([document.createElement("span")], () => save(data.quiet ? null : { from: 22 * 60, to: 7 * 60 }), "switch");
+  b.ariaLabel = "Không làm phiền mỗi ngày";
+  b.setAttribute("role", "switch");
+  b.ariaChecked = !!quiet;
+  return element("section", "quiet glass", text, ...times, b);
 }
 
 function powerSwitch(a) {
@@ -206,7 +240,7 @@ function tile(a) {
 }
 
 function accountButton(a) {
-  const text = element("span", "text", element("b", "", a.name), ...(a.on ? [] : [element("small", "", "Đang tắt")]));
+  const text = element("span", "text", element("b", "", a.name), ...(a.on && !a.mute ? [] : [element("small", "", a.on ? "Im lặng" : "Đang tắt")]));
   const b = button([tile(a), text, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "row");
   const [left, right] = data.page ? [] : [a.id === data.active, a.id === data.split];
   b.dataset.key = a.id;
@@ -278,10 +312,21 @@ function lookEditor(a) {
     paint(b, key);
     return b;
   });
+  const flags = { mute: a.mute, sleeps: a.sleeps };
+  const flip = (key) => () => {
+    flags[key] = !flags[key];
+    draw();
+    invoke("set_flags", { id: a.id, ...flags }).catch((e) => alert(e));
+  };
+  const mute = option("Im lặng", "Không hiện thông báo và không kêu. Tin mới vẫn nằm ở trang chủ", a.mute, flip("mute"));
+  const sleeps = option("Tự ngủ khi không xem", "Sau 15 phút không xem, trang tạm dừng để nhẹ máy và không báo tin. Mở lại là chạy tiếp", a.sleeps, flip("sleeps"));
+  sleeps.hidden = !isSite(a);
   const remove = button([isSite(a) ? "Xoá trang" : "Xoá tài khoản"], () => edit("remove", a), "danger");
   const done = button(["Xong"], () => { saveName(); edit(null); }, "primary");
 
   function draw() {
+    mute.ariaChecked = flags.mute;
+    sleeps.ariaChecked = flags.sleeps;
     for (const b of swatches) b.ariaPressed = b.dataset.color === look.color;
     const photographed = !!look.avatar?.startsWith("data:");
     for (const b of pictures) b.ariaPressed = !photographed && b.dataset.glyph === (look.avatar ?? usual);
@@ -299,7 +344,7 @@ function lookEditor(a) {
     if (e.key === "Escape") name.value = look.name;
     if (e.key === "Escape" || (e.key === "Enter" && e.target === name)) done.click();
   };
-  div.append(name, element("div", "choices", ...swatches), element("div", "choices", ...pictures, photo, file), element("div", "buttons", remove, done));
+  div.append(name, element("div", "choices", ...swatches), element("div", "choices", ...pictures, photo, file), element("div", "options", mute, sleeps), element("div", "buttons", remove, done));
   return div;
 }
 
@@ -343,7 +388,7 @@ function element(tag, className, ...content) {
 
 function accountCard(a) {
   const count = data.unread[a.id];
-  const state = !a.on ? "đang tắt" : count ? `${count} tin chưa đọc` : isSite(a) ? "mở khi cần" : "đang bật";
+  const state = !a.on ? "đang tắt" : count ? `${count} tin chưa đọc` : a.mute ? "im lặng" : a.sleeps ? "mở khi cần" : "đang bật";
   const open = button([tile(a), element("b", "", a.name), element("small", "", `${isSite(a) ? hostOf(a) : services[a.service].label}, ${state}`)], () => invoke("select", { id: a.id }), "open");
   open.title = `Mở ${a.name}`;
   const card = element("li", "card", open, powerSwitch(a), iconButton(MORE, `Đổi tên, màu, ảnh hoặc xoá ${a.name}`, () => edit("look", a)));
@@ -416,6 +461,7 @@ function renderPage() {
   const cards = groups().flatMap(([, , list]) => list).map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
   fill(page, [
     element("div", "intro", element("div", "", element("h1", "", "Tài khoản và trang web"), intro), icon("icons/bubbles.svg")),
+    quietCard(),
     element("ul", "", ...cards, newCard()),
   ]);
 }
@@ -626,4 +672,14 @@ window.__TAURI__.event.listen("usage", ({ payload: { ram, cpu, gpu } }) => {
   [size, percent(cpu), percent(gpu)].forEach((text, i) => { fields[i].textContent = text; });
 });
 window.__TAURI__.event.listen("state", (e) => update(e.payload));
-invoke("state").then(update);
+const showNews = (next) => {
+  news = next;
+  renderNews();
+};
+window.__TAURI__.event.listen("news", (e) => showNews(e.payload));
+invoke("state").then((first) => {
+  update(first);
+  invoke("news").then(showNews);
+  checkReminders();
+  setInterval(checkReminders, 10e3);
+});
