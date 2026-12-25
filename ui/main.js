@@ -1,11 +1,11 @@
 const { invoke } = window.__TAURI__.core;
 const narrow = matchMedia("(max-width: 815.9px)"); // below this the left column is always folded, see sidebar in main.rs
 const appWindow = window.__TAURI__.window.getCurrentWindow();
-// Official icons, taken from chat.zalo.me, web.telegram.org and facebook.com.
+// The official icons. Zalo's name cannot be read in a small one, so there it is only the Z.
 const services = {
-  zalo: { label: "Zalo", icon: "icons/zalo.png" },
+  zalo: { label: "Zalo", icon: "icons/zalo.png", small: "icons/zalo-small.svg" },
   telegram: { label: "Telegram", icon: "icons/telegram.svg" },
-  facebook: { label: "Facebook", icon: "icons/facebook.png" },
+  facebook: { label: "Facebook", icon: "icons/facebook.svg" },
   web: { label: "Trang web" },
 };
 // Line icons after lucide (ISC).
@@ -232,7 +232,8 @@ function sideButton() {
 // The account's picture with the app's icon in the corner. A website shows its own icon, or has it
 // in the corner once the user chose another picture.
 function tile(a) {
-  const corner = isSite(a) ? a.avatar && a.icon : services[a.service].icon;
+  const { icon: big, small } = services[a.service];
+  const corner = isSite(a) ? a.avatar && a.icon : small ?? big;
   const t = element("span", "tile", element("span", "pic", picture(a)), ...(corner ? [icon(corner)] : []));
   t.classList.toggle("plain", isSite(a) && !a.avatar);
   paint(t, colorOf(a));
