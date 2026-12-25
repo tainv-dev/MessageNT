@@ -1,28 +1,35 @@
 //! The Windows parts Tauri has no API for.
 
-use crate::{show_window, Account};
+use crate::{show_window, Account, Service};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
+    rc::Rc,
     sync::atomic::{AtomicU32, Ordering},
 };
 use tauri::{AppHandle, Manager, Url};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_11, ICoreWebView2_19, ICoreWebView2_24,
+        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_24,
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     },
-    ContextMenuRequestedEventHandler, NotificationReceivedEventHandler,
+    ContextMenuRequestedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
+    NotificationReceivedEventHandler,
 };
 use windows::{
     core::{w, Interface, Result, HSTRING, PWSTR},
     Foundation::TypedEventHandler,
+    Security::Cryptography::CryptographicBuffer,
     Win32::{
         Foundation::HWND,
         Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
-        System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
+        System::{
+            Com::IStream,
+            Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
+        },
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
     UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType},
@@ -89,9 +96,12 @@ const MENU_ITEMS: [&str; 10] = [
     "saveImageAs",
 ];
 
+/// Websites have pages to go back to, and no other place for these buttons.
+const SITE_ITEMS: [&str; 3] = ["back", "forward", "reload"];
+
 /// Trims the browser's right-click menu to `MENU_ITEMS`, or shows none if nothing is left.
-pub fn trim_context_menu(controller: &ICoreWebView2Controller) -> Result<()> {
-    let handler = ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
+pub fn trim_context_menu(controller: &ICoreWebView2Controller, site: bool) -> Result<()> {
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         unsafe {
             let items = args.MenuItems()?;
@@ -111,7 +121,7 @@ pub fn trim_context_menu(controller: &ICoreWebView2Controller) -> Result<()> {
                     if kept > 0 {
                         separator = Some(item);
                     }
-                } else if MENU_ITEMS.contains(&name.as_str()) {
+                } else if MENU_ITEMS.contains(&name.as_str()) || (site && SITE_ITEMS.contains(&name.as_str())) {
                     if let Some(separator) = separator.take() {
                         items.InsertValueAtIndex(i + 1, &separator)?;
                     }
@@ -131,6 +141,55 @@ pub fn trim_context_menu(controller: &ICoreWebView2Controller) -> Result<()> {
             .CoreWebView2()?
             .cast::<ICoreWebView2_11>()?
             .add_ContextMenuRequested(&handler, &mut token)
+    }
+}
+
+/// Keeps the website's own icon in the account. Many sites start on a login page elsewhere, so an icon
+/// from there is only used until the first one of the site itself. After that one we stop looking:
+/// some sites change their icon every second to draw attention.
+pub fn watch_icon(controller: &ICoreWebView2Controller, app: AppHandle, account: Account) -> Result<()> {
+    let done = Rc::new(Cell::new(false));
+    let handler = FaviconChangedEventHandler::create(Box::new(move |webview, _| {
+        let Some(webview) = webview.filter(|_| !done.get()) else { return Ok(()) };
+        let mut source = PWSTR::null();
+        unsafe { webview.Source(&mut source)? };
+        let source = Url::parse(&take_pwstr(source)).ok();
+        let own = source.is_some_and(|url| url.host_str().is_some_and(|host| account.owns(host)));
+        let (app, id, done) = (app.clone(), account.id.clone(), done.clone());
+        let received = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
+            result?;
+            let Some(png) = stream.map(|s| read(&s)).transpose()?.filter(|png| !png.is_empty()) else {
+                return Ok(()); // the page has no icon, or not yet
+            };
+            let base64 = CryptographicBuffer::EncodeToBase64String(&CryptographicBuffer::CreateFromByteArray(&png)?)?;
+            done.set(done.get() || own);
+            crate::set_icon(&app, &id, format!("data:image/png;base64,{base64}"), own);
+            Ok(())
+        }));
+        unsafe {
+            webview
+                .cast::<ICoreWebView2_15>()?
+                .GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &received)
+        }
+    }));
+    let mut token = 0;
+    unsafe {
+        controller
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_15>()?
+            .add_FaviconChanged(&handler, &mut token)
+    }
+}
+
+fn read(stream: &IStream) -> Result<Vec<u8>> {
+    let (mut all, mut part) = (Vec::new(), [0u8; 4096]);
+    loop {
+        let mut count = 0;
+        unsafe { stream.Read(part.as_mut_ptr().cast(), part.len() as u32, Some(&mut count)) }.ok()?;
+        if count == 0 {
+            return Ok(all);
+        }
+        all.extend_from_slice(&part[..count as usize]);
     }
 }
 
@@ -172,7 +231,11 @@ pub fn hook_notifications(
             let data = store.data.lock().unwrap();
             data.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone())
         };
-        let from = format!("{:?} · {}", account.service, name.unwrap_or_default());
+        let name = name.unwrap_or_default();
+        let from = match account.service {
+            Service::Web => name,
+            service => format!("{service:?} · {name}"),
+        };
         toast(&title, &body, &from, move || {
             let (app, id) = (app.clone(), id.clone());
             let _ = app.clone().run_on_main_thread(move || {

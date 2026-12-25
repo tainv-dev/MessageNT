@@ -6,6 +6,7 @@ const services = {
   zalo: { label: "Zalo", icon: "icons/zalo.png" },
   telegram: { label: "Telegram", icon: "icons/telegram.svg" },
   facebook: { label: "Facebook", icon: "icons/facebook.png" },
+  web: { label: "Trang web" },
 };
 // Line icons after lucide (ISC).
 const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg>';
@@ -13,6 +14,8 @@ const line = (paths) => `<svg class="line" viewBox="0 0 24 24" aria-hidden="true
 const PLUS = line('<path d="M12 5v14M5 12h14"/>');
 const MORE = line('<path d="M5 12v.01M12 12v.01M19 12v.01" stroke-width="2.6"/>');
 const PHOTO = line('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 9"/>');
+const CLOSE = line('<path d="M6 6l12 12M18 6L6 18"/>');
+const GLOBE = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.500 5 12.500 0 18M12 3c-5 5.500-5 12.500 0 18"/>';
 // Ready-made pictures. An account without a picture shows the first one.
 const glyphs = {
   user: ["Người", '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'],
@@ -33,15 +36,21 @@ const colors = {
   teal: ["Xanh ngọc", "#3ec6a8", "#12798a"],
   pink: ["Hồng", "#ffa3c4", "#d43a86"],
 };
+const rows = document.querySelector("#accounts");
 let data = { accounts: [], active: null, split: null, unread: {}, tasks: [] };
 let adding = false;
-let choosing = false; // on the accounts page: picking the app for a new account
+let choosing = false; // on the accounts page: picking the app or website for a new account
+let problem = ""; // why the typed address was not accepted
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
 let held = null; // the account being dragged in the left column
 let editing = null; // on the accounts page: { what: "look" | "remove", account, el }
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
+const isSite = (a) => a.service === "web";
+const hostOf = (a) => new URL(a.url).host.replace(/^www\./, "");
+// The two groups of the left column and the accounts page.
+const groups = () => [["chats", "Nhắn tin", data.accounts.filter((a) => !isSite(a))], ["sites", "Trang web", of("web")]];
 
 function icon(src) {
   const img = document.createElement("img");
@@ -119,12 +128,28 @@ function paint(el, color) {
 }
 function picture(a) {
   if (a.avatar?.startsWith("data:")) return icon(a.avatar);
+  if (isSite(a) && !a.avatar && a.icon) return icon(a.icon);
   const box = document.createElement("template");
-  box.innerHTML = line((glyphs[a.avatar] ?? glyphs.user)[1]);
+  box.innerHTML = line(glyphs[a.avatar]?.[1] ?? (isSite(a) ? GLOBE : glyphs.user[1]));
   return box.content.firstChild;
 }
 
-function addAccount(service) {
+// "calendar.google.com" becomes "Calendar", "app.notion.com" and "vi.wikipedia.org" lose their short start.
+function siteName(host) {
+  const [first, second] = host.split(".").slice(0, -1);
+  const name = second && first.length < 4 && !/^(com|net|org|edu|gov|co)$/.test(second) ? second : first || host;
+  return name[0].toUpperCase() + name.slice(1);
+}
+
+function addSite(typed) {
+  let host = "";
+  try {
+    host = new URL(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`).hostname;
+  } catch {} // the app checks the address again and says what is wrong
+  return addAccount("web", { name: host ? siteName(host) : "Trang web", url: typed, sleeps: true });
+}
+
+function addAccount(service, site) {
   if (adding) return; // a double click must not add two accounts
   adding = true;
   const id = crypto.randomUUID().replaceAll("-", "");
@@ -134,8 +159,13 @@ function addAccount(service) {
   const used = data.accounts.map(colorOf);
   const all = Object.keys(colors);
   const color = all.find((c) => !used.includes(c)) ?? all[used.length % all.length];
-  invoke("add", { account: { id, service, name: `${services[service].label} ${n}`, color } })
-    .catch((e) => alert(e))
+  problem = "";
+  return invoke("add", { account: { id, service, name: `${services[service].label} ${n}`, color, ...site } })
+    .catch((e) => {
+      if (!site) return alert(e);
+      problem = e;
+      render();
+    })
     .finally(() => { adding = false; });
 }
 
@@ -173,15 +203,18 @@ function sideButton() {
   return [b];
 }
 
-// The account's picture with the app's icon in the corner.
+// The account's picture with the app's icon in the corner. A website shows its own icon, or has it
+// in the corner once the user chose another picture.
 function tile(a) {
-  const t = element("span", "tile", element("span", "pic", picture(a)), icon(services[a.service].icon));
+  const corner = isSite(a) ? a.avatar && a.icon : services[a.service].icon;
+  const t = element("span", "tile", element("span", "pic", picture(a)), ...(corner ? [icon(corner)] : []));
+  t.classList.toggle("plain", isSite(a) && !a.avatar);
   paint(t, colorOf(a));
   return t;
 }
 
 function accountButton(a) {
-  const text = element("span", "text", element("b", "", a.name), element("small", "", a.on ? services[a.service].label : "Đang tắt"));
+  const text = element("span", "text", element("b", "", a.name), ...(a.on ? [] : [element("small", "", "Đang tắt")]));
   const b = button([tile(a), text, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "row");
   const [left, right] = data.page ? [] : [a.id === data.active, a.id === data.split];
   b.dataset.key = a.id;
@@ -189,7 +222,7 @@ function accountButton(a) {
   b.classList.toggle("open-left", !!left);
   b.classList.toggle("open-right", !!right);
   b.classList.toggle("off", !a.on);
-  b.title = `${a.name}${right ? ", đang mở bên phải" : ""}. Bấm đúp để đổi tên, màu và ảnh, kéo để đổi chỗ`;
+  b.title = `${a.name}, ${isSite(a) ? hostOf(a) : services[a.service].label}${right ? ", đang mở bên phải" : ""}. Bấm đúp để đổi tên, màu và ảnh, kéo để đổi chỗ`;
   b.ondblclick = () => { edit("look", a); showPage("accounts"); };
   return b;
 }
@@ -227,8 +260,10 @@ function lookEditor(a) {
     file.value = ""; // so the same file can be picked again
   };
   const photo = iconButton(PHOTO, "Chọn ảnh từ máy", () => file.click());
-  const pictures = Object.entries(glyphs).map(([key, [label, paths]]) => {
-    const b = iconButton(line(paths), label, () => save({ avatar: key }));
+  // Without a chosen picture an account shows the first one, and a website its own icon.
+  const usual = isSite(a) ? "site" : "user";
+  const pictures = Object.entries({ [usual]: ["Biểu tượng của trang", GLOBE], ...glyphs }).filter(([key]) => !isSite(a) || key !== "user").map(([key, [label, paths]]) => {
+    const b = iconButton(line(paths), label, () => save({ avatar: key === "site" ? null : key }));
     b.dataset.glyph = key;
     return b;
   });
@@ -251,13 +286,13 @@ function lookEditor(a) {
     paint(b, key);
     return b;
   });
-  const remove = button(["Xoá tài khoản"], () => edit("remove", a), "danger");
+  const remove = button([isSite(a) ? "Xoá trang" : "Xoá tài khoản"], () => edit("remove", a), "danger");
   const done = button(["Xong"], () => { saveName(); edit(null); }, "primary");
 
   function draw() {
     for (const b of swatches) b.ariaPressed = b.dataset.color === look.color;
     const photographed = !!look.avatar?.startsWith("data:");
-    for (const b of pictures) b.ariaPressed = !photographed && b.dataset.glyph === (look.avatar ?? "user");
+    for (const b of pictures) b.ariaPressed = !photographed && b.dataset.glyph === (look.avatar ?? usual);
     photo.ariaPressed = photographed;
     if (photographed) photo.replaceChildren(picture(look));
     else photo.innerHTML = PHOTO;
@@ -294,12 +329,19 @@ function removeQuestion(a) {
 
 function renderAccounts() {
   if (held?.moving) return; // a redraw would take the row out of the user's hand
-  const list = data.accounts;
-  fill(document.querySelector("#accounts"), list.map(accountButton));
-  const at = data.page ? -1 : list.findIndex((a) => a.id === data.active);
+  fill(rows, groups().map(([key, label, list]) => {
+    const add = iconButton(PLUS, key === "sites" ? "Thêm trang web" : "Thêm tài khoản", () => {
+      choosing = true;
+      showPage("accounts").then(() => focusNew(key === "sites"));
+    });
+    const group = element("div", "group", element("div", "label", label, add), element("div", "rows", ...list.map(accountButton)));
+    group.dataset.key = key;
+    return group;
+  }));
+  const open = rows.querySelector(".open-left");
   const thumb = document.querySelector("#thumb");
-  thumb.style.opacity = at < 0 ? 0 : 1;
-  if (at >= 0) thumb.style.transform = `translateY(${at * STEP}px)`;
+  thumb.style.opacity = open ? 1 : 0;
+  if (open) thumb.style.transform = `translateY(${open.offsetTop}px)`;
   fill(document.querySelector("#side"), sideButton());
 }
 
@@ -312,8 +354,8 @@ function element(tag, className, ...content) {
 
 function accountCard(a) {
   const count = data.unread[a.id];
-  const state = !a.on ? "đang tắt" : count ? `${count} tin chưa đọc` : "đang bật";
-  const open = button([tile(a), element("b", "", a.name), element("small", "", `${services[a.service].label}, ${state}`)], () => invoke("select", { id: a.id }), "open");
+  const state = !a.on ? "đang tắt" : count ? `${count} tin chưa đọc` : isSite(a) ? "mở khi cần" : "đang bật";
+  const open = button([tile(a), element("b", "", a.name), element("small", "", `${isSite(a) ? hostOf(a) : services[a.service].label}, ${state}`)], () => invoke("select", { id: a.id }), "open");
   open.title = `Mở ${a.name}`;
   const card = element("li", "card", open, powerSwitch(a), iconButton(MORE, `Đổi tên, màu, ảnh hoặc xoá ${a.name}`, () => edit("look", a)));
   card.dataset.key = a.id;
@@ -323,20 +365,42 @@ function accountCard(a) {
 
 function choose(open) {
   choosing = open;
+  problem = "";
   render();
-  document.querySelector(open ? ".pick button" : ".new button")?.focus();
+  if (open) focusNew();
+  else document.querySelector(".new button")?.focus();
+}
+
+function focusNew(site) {
+  const first = document.querySelector(site ? ".pick .field" : ".pick button");
+  first?.scrollIntoView({ block: "center" });
+  first?.focus();
 }
 
 function newCard() {
   const first = !data.accounts.length;
   if (!choosing && !first) {
-    const start = button(["Thêm tài khoản"], () => choose(true));
+    const start = button(["Thêm tài khoản hoặc trang web"], () => choose(true));
     start.insertAdjacentHTML("afterbegin", PLUS);
     return element("li", "new", start);
   }
-  const apps = Object.entries(services).map(([key, s]) => button([icon(s.icon), s.label], () => addAccount(key)));
-  const card = element("li", "pick", element("p", "", "Thêm tài khoản của app nào?"), element("div", "", ...apps));
-  if (!first) card.append(button(["Huỷ"], () => choose(false)));
+  const apps = Object.entries(services).filter(([, s]) => s.icon).map(([key, s]) => button([icon(s.icon), s.label], () => addAccount(key)));
+  const address = element("input", "field");
+  address.placeholder = "Hoặc dán địa chỉ trang web";
+  address.ariaLabel = "Địa chỉ trang web";
+  address.spellcheck = false;
+  const add = button([], null, "add");
+  add.innerHTML = PLUS;
+  add.ariaLabel = add.title = "Thêm trang web";
+  const form = element("form", "", address, add);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (address.value.trim()) addSite(address.value.trim());
+  };
+  const text = element("p", problem ? "problem" : "", problem || "Thêm tài khoản của app nào?");
+  text.role = "status";
+  const card = element("li", "pick", text, element("div", "", ...apps), form);
+  if (!first) card.append(iconButton(CLOSE, "Huỷ", () => choose(false)));
   card.onkeydown = (e) => { if (e.key === "Escape" && !first) choose(false); };
   return card;
 }
@@ -362,10 +426,10 @@ function renderPage() {
   page.hidden = data.page !== "accounts";
   document.querySelector("main").hidden = !!data.page;
   if (page.hidden) return;
-  const intro = element("p", "", "Tắt tài khoản chưa cần để nhẹ máy, lúc tắt sẽ không báo tin. Bật lại là dùng tiếp, không phải đăng nhập.");
-  const cards = data.accounts.map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
+  const intro = element("p", "", "Tắt mục chưa cần để nhẹ máy, lúc tắt sẽ không báo tin. Bật lại là dùng tiếp, không phải đăng nhập.");
+  const cards = groups().flatMap(([, , list]) => list).map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
   fill(page, [
-    element("div", "intro", element("div", "", element("h1", "", "Tài khoản"), intro), icon("icons/bubbles.svg")),
+    element("div", "intro", element("div", "", element("h1", "", "Tài khoản và trang web"), intro), icon("icons/bubbles.svg")),
     element("ul", "", ...cards, newCard()),
   ]);
 }
@@ -377,7 +441,7 @@ function render() {
   fold.hidden = narrow.matches;
   fold.ariaLabel = fold.title = slim ? "Mở rộng cột trái" : "Thu gọn cột trái";
   fold.onclick = () => invoke("set_slim", { slim: !data.slim }).catch((e) => alert(e));
-  for (const b of document.querySelectorAll("footer [data-page]")) {
+  for (const b of document.querySelectorAll("aside [data-page]")) {
     const open = data.page === b.dataset.page;
     b.ariaPressed = open;
     b.onclick = () => showPage(open ? null : b.dataset.page);
@@ -396,7 +460,7 @@ function renderSides() {
   if (!dragging) document.body.style.setProperty("--ratio", data.ratio ?? 0.5);
 
   const none = data.accounts.length
-    ? ["Chưa mở tài khoản nào", "Chọn một tài khoản ở cột bên trái"]
+    ? ["Chưa mở mục nào", "Chọn một mục ở cột bên trái"]
     : ["Chưa có tài khoản", "Đăng nhập một lần, lần sau mở app là vào thẳng", "Thêm tài khoản", () => showPage("accounts")];
   renderEmpty("#left", left ? offPage(left) : none);
   renderEmpty("#right", right ? offPage(right) : null);
@@ -438,7 +502,7 @@ function update(next) {
   }
   data = next;
   render();
-  if (moved) document.querySelector("#accounts .open-left")?.scrollIntoView({ block: "nearest" });
+  if (moved) rows.querySelector(".open-left")?.scrollIntoView({ block: "nearest" });
 }
 
 async function showMaximized() {
@@ -448,20 +512,22 @@ async function showMaximized() {
   b.querySelector("path").setAttribute("d", max ? "M.5 2.500h7v7h-7zM2.500 2.500v-2h7v7h-2" : "M.5.5h9v9h-9z");
 }
 
-const STEP = 62; // a row of the left column and the gap below it
-const rows = document.querySelector("#accounts");
+const STEP = 46; // a row of the left column and the gap below it
 
-function moveAccount(from, to) {
-  const [account] = data.accounts.splice(from, 1);
-  data.accounts.splice(to, 0, account);
+// Rows move only within their group; `row` goes to the place of the group's row `to`.
+function moveAccount(row, to) {
+  const at = (key) => data.accounts.findIndex((a) => a.id === key);
+  const place = at(row.parentElement.children[to].dataset.key);
+  const [account] = data.accounts.splice(at(row.dataset.key), 1);
+  data.accounts.splice(place, 0, account);
   render();
-  return invoke("move_account", { id: account.id, place: to }).catch((e) => alert(e));
+  return invoke("move_account", { id: account.id, place }).catch((e) => alert(e));
 }
 
 rows.onpointerdown = (e) => {
   const row = e.target.closest(".row");
   if (!row || e.button) return;
-  const from = [...rows.children].indexOf(row);
+  const from = [...row.parentElement.children].indexOf(row);
   row.setPointerCapture(e.pointerId); // now, or a quick jerk leaves the row before the first move
   held = { row, from, to: from, y: e.clientY + rows.parentElement.scrollTop, by: 0, moving: false };
 };
@@ -474,7 +540,7 @@ rows.onpointermove = (e) => {
     held.row.classList.add("held");
   }
   const { from } = held;
-  const all = [...rows.children];
+  const all = [...held.row.parentElement.children];
   held.by = Math.min((all.length - 1 - from) * STEP, Math.max(-from * STEP, by));
   const to = held.to = from + Math.round(held.by / STEP);
   const shift = (i) => i === from ? held.by : i > from && i <= to ? -STEP : i < from && i >= to ? STEP : 0;
@@ -482,7 +548,7 @@ rows.onpointermove = (e) => {
   const open = all.findIndex((r) => r.classList.contains("open-left"));
   const thumb = document.querySelector("#thumb");
   thumb.style.transition = open === from ? "none" : "";
-  if (open >= 0) thumb.style.transform = `translateY(${open * STEP + shift(open)}px)`;
+  if (open >= 0) thumb.style.transform = `translateY(${all[open].offsetTop + shift(open)}px)`;
   // A long list scrolls slowly while the row is held at its edge.
   const edge = rows.parentElement.getBoundingClientRect();
   if (e.clientY > edge.bottom - 24) rows.parentElement.scrollTop += 6;
@@ -497,10 +563,10 @@ rows.onpointerup = rows.onpointercancel = rows.onlostpointercapture = (e) => {
   // The rows already stand where they belong: change the order without moving them again.
   rows.parentElement.classList.add("still");
   thumb.style.transition = "";
-  for (const r of rows.children) r.style.transform = "";
+  for (const r of row.parentElement.children) r.style.transform = "";
   row.classList.remove("held");
   const place = e.type === "pointercancel" ? from : to;
-  if (place !== from) moveAccount(from, place);
+  if (place !== from) moveAccount(row, place);
   else render();
   rows.offsetWidth; // applies the new order before the transitions come back
   rows.parentElement.classList.remove("still");
@@ -516,9 +582,10 @@ rows.onkeydown = async (e) => {
   const row = e.target.closest(".row");
   if (!step || !row) return;
   e.preventDefault();
-  const from = [...rows.children].indexOf(row);
-  if (!data.accounts[from + step]) return;
-  moveAccount(from, from + step);
+  const all = [...row.parentElement.children];
+  const to = all.indexOf(row) + step;
+  if (!all[to]) return;
+  moveAccount(row, to);
   row.focus(); // moving an element takes its focus away
 };
 

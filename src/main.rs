@@ -33,24 +33,8 @@ enum Service {
     Zalo,
     Telegram,
     Facebook,
-}
-
-impl Service {
-    fn url(self) -> &'static str {
-        match self {
-            Service::Zalo => "https://chat.zalo.me/",
-            Service::Telegram => "https://web.telegram.org/a/",
-            Service::Facebook => "https://www.facebook.com/messages/",
-        }
-    }
-
-    fn domains(self) -> &'static [&'static str] {
-        match self {
-            Service::Zalo => &["zalo.me"],
-            Service::Telegram => &["telegram.org"],
-            Service::Facebook => &["facebook.com", "messenger.com"],
-        }
-    }
+    /// Any website; its address is in the account.
+    Web,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -68,6 +52,38 @@ struct Account {
     /// Off: no page is open, so it uses no memory and gets no messages. The login stays.
     #[serde(default = "on")]
     on: bool,
+    /// The address of a website, checked by `web_url`.
+    #[serde(default)]
+    url: Option<String>,
+    /// The website's own icon as a data URL.
+    #[serde(default)]
+    icon: Option<String>,
+    /// Opens when it is first looked at, and is paused after `SLEEP_AFTER` out of sight.
+    #[serde(default)]
+    sleeps: bool,
+}
+
+impl Account {
+    fn url(&self) -> &str {
+        match self.service {
+            Service::Zalo => "https://chat.zalo.me/",
+            Service::Telegram => "https://web.telegram.org/a/",
+            Service::Facebook => "https://www.facebook.com/messages/",
+            Service::Web => self.url.as_deref().unwrap_or_default(),
+        }
+    }
+
+    /// Whether a page of this host belongs to the account's app or website.
+    fn owns(&self, host: &str) -> bool {
+        let within = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+        match self.service {
+            Service::Zalo => within("zalo.me"),
+            Service::Telegram => within("telegram.org"),
+            Service::Facebook => within("facebook.com") || within("messenger.com"),
+            Service::Web => Url::parse(self.url())
+                .is_ok_and(|url| url.host_str().is_some_and(|h| within(h.trim_start_matches("www.")))),
+        }
+    }
 }
 
 /// A page of our own that takes the place of the chats.
@@ -207,8 +223,26 @@ fn profile(id: &str) -> Result<[u8; 16]> {
     Ok(u128::from_str_radix(id, 16)?.to_be_bytes())
 }
 
-/// Unread count from titles like "(3) Messenger" or "Zalo (3)".
-fn unread(title: &str) -> u32 {
+/// The address the user typed, with https:// added if there is none.
+fn web_url(text: &str) -> Result<String> {
+    let text = text.trim();
+    let start = text.to_ascii_lowercase();
+    let full = if start.starts_with("https://") || start.starts_with("http://") {
+        text.into()
+    } else {
+        format!("https://{text}")
+    };
+    let url = Url::parse(&full).ok();
+    let url = url.filter(|u| u.host_str().is_some_and(|h| h == "localhost" || h.contains('.')));
+    Ok(url.ok_or("Địa chỉ không đúng. Ví dụ: trello.com")?.into())
+}
+
+/// Unread count from titles like "(3) Messenger" or "Zalo (3)". Other websites put years and
+/// the like in brackets, so there only a number at the very start counts.
+fn unread(service: Service, title: &str) -> u32 {
+    if service == Service::Web && !title.starts_with('(') {
+        return 0;
+    }
     title
         .split('(')
         .skip(1)
@@ -225,7 +259,8 @@ enum Popup {
 }
 
 /// Calls and login popups stay in the app; links people send open in the real browser.
-fn popup(service: Service, url: &Url) -> Popup {
+/// `sized`: the page asked for a window of a certain size. Websites do so for "Log in with ...".
+fn popup(account: &Account, url: &Url, sized: bool) -> Popup {
     if url.as_str() == "about:blank" {
         return Popup::InApp;
     }
@@ -235,11 +270,8 @@ fn popup(service: Service, url: &Url) -> Popup {
     let host = url.host_str().unwrap_or_default();
     // Facebook wraps outside links in this redirect host.
     let redirect = matches!(host, "l.facebook.com" | "lm.facebook.com");
-    let own = service
-        .domains()
-        .iter()
-        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
-    if own && !redirect {
+    let login = sized && account.service == Service::Web;
+    if (account.owns(host) || login) && !redirect {
         Popup::InApp
     } else {
         Popup::Browser
@@ -249,13 +281,14 @@ fn popup(service: Service, url: &Url) -> Popup {
 fn open_account(window: &Window, account: &Account) -> Result<()> {
     let service = account.service;
     let id = account.id.clone();
-    let builder = WebviewBuilder::new(&account.id, WebviewUrl::External(service.url().parse()?))
+    let opener = account.clone();
+    let builder = WebviewBuilder::new(&account.id, WebviewUrl::External(account.url().parse()?))
         .profile_identifier(profile(&account.id)?)
-        .on_permission_request(|_, kind| match kind {
-            PermissionKind::Notifications => PermissionResponse::Allow,
+        .on_permission_request(move |_, kind| match kind {
+            PermissionKind::Notifications if service != Service::Web => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .on_new_window(move |url, _| match popup(service, &url) {
+        .on_new_window(move |url, features| match popup(&opener, &url, features.size().is_some()) {
             Popup::InApp => NewWindowResponse::Allow,
             Popup::Browser => {
                 native::open_in_browser(&url);
@@ -267,7 +300,7 @@ fn open_account(window: &Window, account: &Account) -> Result<()> {
             let app = webview.app_handle();
             let store = app.state::<Store>();
             let mut data = store.data.lock().unwrap();
-            let count = unread(&title);
+            let count = unread(service, &title);
             if data.unread.insert(id.clone(), count) != Some(count) {
                 #[cfg(debug_assertions)]
                 eprintln!("[unread] {service:?} {} -> {count}", &id[..4]);
@@ -283,14 +316,61 @@ fn open_account(window: &Window, account: &Account) -> Result<()> {
     let app = window.app_handle().clone();
     let account = account.clone();
     webview.with_webview(move |w| {
-        if let Err(e) = native::trim_context_menu(&w.controller()) {
+        if let Err(e) = native::trim_context_menu(&w.controller(), service == Service::Web) {
             eprintln!("cannot change the right-click menu: {e}");
+        }
+        if service == Service::Web {
+            if let Err(e) = native::watch_icon(&w.controller(), app.clone(), account.clone()) {
+                eprintln!("no website icon: {e}");
+            }
         }
         if let Err(e) = native::hook_notifications(&w.controller(), app, account) {
             eprintln!("notifications unavailable: {e}");
         }
     })?;
     Ok(())
+}
+
+/// Keeps the icon of a website; `own` is false if it came from another site, like a login page.
+fn set_icon(app: &AppHandle, id: &str, icon: String, own: bool) {
+    let store = app.state::<Store>();
+    let old = store.data.lock().unwrap().accounts.iter().find(|a| a.id == id).map(|a| a.icon.clone());
+    // The whole file is written on every change, so a huge icon must not get in.
+    if old.is_none_or(|old| old.is_some() && (!own || old.as_ref() == Some(&icon))) || icon.len() > 64 * 1024 {
+        return;
+    }
+    let saved = store.update(app, |data| {
+        if let Some(account) = data.accounts.iter_mut().find(|a| a.id == id) {
+            account.icon = Some(icon);
+        }
+    });
+    if let Err(e) = saved {
+        eprintln!("cannot save the icon: {e}");
+    }
+}
+
+/// Opens a page that was left closed at the start, then puts it in its place. In a thread of its
+/// own: creating a webview from an event of the window deadlocks on Windows.
+fn open_late(app: &AppHandle, id: String) {
+    static TURN: Mutex<()> = Mutex::new(());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let run = || -> Result<()> {
+            let _turn = TURN.lock().unwrap();
+            let data = app.state::<Store>().data.lock().unwrap().clone();
+            let account = data.accounts.iter().find(|a| a.id == id && a.on);
+            let (Some(account), None) = (account, app.get_webview(&id)) else {
+                return Ok(());
+            };
+            let window = app.get_window("main").ok_or("no window")?;
+            open_account(&window, account)?;
+            raise_resize_edges(&window)?;
+            layout(&app)
+        };
+        if let Err(e) = run() {
+            eprintln!("cannot open the page: {e}");
+        }
+    });
 }
 
 /// New pages open on top of the thin strips that resize a window without a title bar.
@@ -329,9 +409,6 @@ fn layout(app: &AppHandle) -> Result<()> {
     let height = (size.height - TOPBAR - GAP).max(1.0);
     let (left, right) = split_at(width, data.ratio.unwrap_or(0.5));
     for account in &data.accounts {
-        let Some(webview) = app.get_webview(&account.id) else {
-            continue;
-        };
         let id = Some(&account.id);
         let place = if data.split.as_ref() == id {
             Some((right, width - right))
@@ -341,6 +418,12 @@ fn layout(app: &AppHandle) -> Result<()> {
             None
         };
         let visible = window_visible && place.is_some();
+        let Some(webview) = app.get_webview(&account.id) else {
+            if visible && account.on {
+                open_late(app, account.id.clone());
+            }
+            continue;
+        };
         if let (true, Some((x, width))) = (window_visible, place) {
             let size = LogicalSize::new(width.max(1.0), height);
             webview.set_bounds(Rect {
@@ -405,9 +488,13 @@ async fn select(app: AppHandle, id: Option<String>) -> std::result::Result<(), S
 
 // Async on purpose: creating a webview from a sync command deadlocks on Windows.
 #[tauri::command]
-async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String> {
-    let run = || -> Result<()> {
+async fn add(app: AppHandle, mut account: Account) -> std::result::Result<(), String> {
+    let mut run = || -> Result<()> {
         profile(&account.id)?;
+        account.url = match account.service {
+            Service::Web => Some(web_url(account.url.as_deref().unwrap_or_default())?),
+            _ => None,
+        };
         if app.get_webview(&account.id).is_some() {
             return Err("account already exists".into());
         }
@@ -517,7 +604,7 @@ async fn set_on(app: AppHandle, id: String, on: bool) -> std::result::Result<(),
         let account = store.data.lock().unwrap().accounts.iter().find(|a| a.id == id).cloned();
         let account = account.ok_or("no such account")?;
         let webview = app.get_webview(&id);
-        if on && webview.is_none() {
+        if on && webview.is_none() && !account.sleeps {
             let window = app.get_window("main").ok_or("no window")?;
             open_account(&window, &account)?;
             raise_resize_edges(&window)?;
@@ -637,9 +724,9 @@ fn main() {
                 window.inner_size()?,
             )?;
             ui.with_webview(|w| {
-                let _ = native::trim_context_menu(&w.controller());
+                let _ = native::trim_context_menu(&w.controller(), false);
             })?;
-            for account in accounts.iter().filter(|a| a.on) {
+            for account in accounts.iter().filter(|a| a.on && !a.sleeps) {
                 open_account(&window, account)?;
             }
             // Only now: the resize strips must be created after the pages, see raise_resize_edges.
@@ -707,11 +794,13 @@ mod tests {
 
     #[test]
     fn unread_count_from_title() {
-        assert_eq!(unread("(3) Messenger | Facebook"), 3);
-        assert_eq!(unread("Zalo (12)"), 12);
-        assert_eq!(unread("(99+) Messenger"), 99);
-        assert_eq!(unread("Zalo Web"), 0);
-        assert_eq!(unread("An (work) (2)"), 2);
+        assert_eq!(unread(Service::Zalo, "(3) Messenger | Facebook"), 3);
+        assert_eq!(unread(Service::Zalo, "Zalo (12)"), 12);
+        assert_eq!(unread(Service::Zalo, "(99+) Messenger"), 99);
+        assert_eq!(unread(Service::Zalo, "Zalo Web"), 0);
+        assert_eq!(unread(Service::Zalo, "An (work) (2)"), 2);
+        assert_eq!(unread(Service::Web, "(4) YouTube"), 4);
+        assert_eq!(unread(Service::Web, "Mai (2024)"), 0);
     }
 
     fn account(id: &str, service: Service) -> Account {
@@ -722,6 +811,9 @@ mod tests {
             color: None,
             avatar: None,
             on: true,
+            url: None,
+            icon: None,
+            sleeps: false,
         }
     }
 
@@ -807,7 +899,7 @@ mod tests {
 
     #[test]
     fn popups_go_to_the_right_place() {
-        let go = |s, u: &str| popup(s, &u.parse().unwrap());
+        let go = |s, u: &str| popup(&account("1", s), &u.parse().unwrap(), false);
         use Service::*;
         assert_eq!(go(Facebook, "https://www.facebook.com/groupcall/x"), Popup::InApp);
         assert_eq!(go(Facebook, "https://l.facebook.com/l.php?u=x"), Popup::Browser);
@@ -815,6 +907,25 @@ mod tests {
         assert_eq!(go(Telegram, "https://example.com/"), Popup::Browser);
         assert_eq!(go(Telegram, "file:///C:/Windows/System32/calc.exe"), Popup::Block);
         assert_eq!(go(Zalo, "about:blank"), Popup::InApp);
+
+        let site = Account { url: Some("https://www.trello.com/".into()), ..account("1", Web) };
+        let go = |u: &str, sized| popup(&site, &u.parse().unwrap(), sized);
+        assert_eq!(go("https://id.trello.com/x", false), Popup::InApp);
+        assert_eq!(go("https://nottrello.com/", false), Popup::Browser);
+        assert_eq!(go("https://accounts.google.com/login", true), Popup::InApp);
+        assert_eq!(go("https://accounts.google.com/login", false), Popup::Browser);
+        assert_eq!(go("file:///C:/Windows/System32/calc.exe", true), Popup::Block);
+    }
+
+    #[test]
+    fn typed_addresses_become_web_addresses() {
+        let go = |text| web_url(text).ok();
+        assert_eq!(go(" trello.com ").as_deref(), Some("https://trello.com/"));
+        assert_eq!(go("HTTP://a.vn/x?y=https://b.vn").as_deref(), Some("http://a.vn/x?y=https://b.vn"));
+        assert_eq!(go("localhost:3000").as_deref(), Some("https://localhost:3000/"));
+        for bad in ["", "trello", "javascript:alert(1)", "file:///C:/Windows", "a b.com"] {
+            assert_eq!(go(bad), None, "{bad}");
+        }
     }
 
     #[test]
