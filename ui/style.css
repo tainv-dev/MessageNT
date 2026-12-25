@@ -25,8 +25,8 @@
   --shade: light-dark(#2a4fb824, #00000066);
   --text-sky: light-dark(#2f3f5e, #ffffffe0);
   --accent: #2368f5;
-  --ease: 200ms cubic-bezier(0.22, 1, 0.36, 1);
-  --slow: 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  --ease: 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  --slow: 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 * { box-sizing: border-box; }
 body {
@@ -55,10 +55,18 @@ button:active { transform: scale(0.94); }
 /* Things that appear fade in from a little smaller or lower. This runs even when Windows has its
    animations off: the only user has them off there and asked for them here. */
 [hidden] { display: none !important; }
-.lamp, .empty, .page { transition: opacity var(--ease), transform var(--ease); }
+.lamp, .empty { transition: opacity var(--ease), transform var(--ease); }
+/* Our pages fade into each other. The old one stays that long, so a chat page can take its place
+   without the empty window in between. A page that opens behind a chat page is there at once. */
+.page { transition: opacity var(--ease), display var(--ease) allow-discrete; }
+.page[hidden] { opacity: 0; pointer-events: none; }
+.covered .page:not([hidden]) { transition: none; }
+::view-transition { pointer-events: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
 @starting-style {
   .row, #side .icon, .lamp { opacity: 0; transform: scale(0.8); }
-  .card, .new, .empty, .page { opacity: 0; transform: translateY(8px); }
+  .empty { opacity: 0; transform: translateY(8px); }
+  .page { opacity: 0; }
 }
 button:hover { background: var(--hover); color: var(--text); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -244,7 +252,6 @@ body:not(.split) :is(#divider, #right) { display: none; }
 .switch:focus-visible { outline-offset: 2px; }
 
 .new button { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; gap: 8px; border: 1.5px dashed light-dark(#4c5b7880, #a4b0c94d); font-weight: 500; }
-.new { transition: opacity var(--ease), transform var(--ease); }
 
 /* No shadow and no fade: around #adder lies the hole in the chat page, see makeRoom in main.js. */
 dialog { width: 400px; padding: 24px; border: 0; border-radius: 20px; background: var(--solid); color: var(--text); box-shadow: inset 0 0 0 1px light-dark(#1b2d5c33, #ffffff33); }

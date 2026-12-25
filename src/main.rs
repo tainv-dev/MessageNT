@@ -30,6 +30,11 @@ const HOLE_RADIUS: f64 = 20.0;
 const TICK: Duration = Duration::from_secs(if cfg!(debug_assertions) { 2 } else { 60 });
 /// Ticks out of sight after which a website is paused.
 const SLEEP_AFTER: u32 = 15;
+/// Ticks out of sight after which a page gives memory back. Not at once: going to and fro between pages stays fast.
+const LOW_AFTER: u32 = 2;
+/// The old chat page stays on the screen this long, until the new one is drawn. Else the empty window flashes in between.
+/// shortcut: a fixed time, wait for the page itself if a slow PC still flashes.
+const SETTLE: Duration = Duration::from_millis(40);
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -287,15 +292,16 @@ struct Store {
 }
 
 impl Store {
-    /// Changes the data, writes it to disk, then tells the UI.
+    /// Changes the data, tells the UI, then writes it to disk.
     fn update(&self, app: &AppHandle, change: impl FnOnce(&mut Data)) -> Result<()> {
         let mut data = self.data.lock().unwrap();
         change(&mut data);
+        // The UI first: it must not wait for the disk.
+        let told = app.emit_to("ui", "state", &*data);
         let tmp = self.file.with_extension("tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&*data)?)?;
         fs::rename(&tmp, &self.file)?;
-        app.emit_to("ui", "state", &*data)?;
-        Ok(())
+        Ok(told?)
     }
 
     fn change_news(&self, app: &AppHandle, change: impl FnOnce(&mut Vec<News>)) {
@@ -504,6 +510,11 @@ fn drop_read_news(app: &AppHandle) {
 /// Shows the active account below the top bar, and the split one beside it. Hides the others.
 /// Hidden pages keep running, so they still receive messages.
 fn layout(app: &AppHandle) -> Result<()> {
+    arrange(app, true)
+}
+
+/// `hide`: false leaves the pages that have to go on the screen for now, see `SETTLE`.
+fn arrange(app: &AppHandle, hide: bool) -> Result<()> {
     let window = app.get_window("main").ok_or("no window")?;
     let scale = window.scale_factor()?;
     let size = window.inner_size()?.to_logical::<f64>(scale);
@@ -548,12 +559,16 @@ fn layout(app: &AppHandle) -> Result<()> {
                 let _ = native::shape(&w.controller(), (size.width, size.height), radius, hole);
             })?;
             webview.show()?;
-        } else {
+        } else if hide {
             webview.hide()?;
+        } else {
+            continue;
         }
         let muted = !visible && (quiet || account.mute);
         webview.with_webview(move |w| {
-            let _ = native::set_low_memory(&w.controller(), !visible);
+            if visible {
+                let _ = native::set_low_memory(&w.controller(), false);
+            }
             let _ = native::set_muted(&w.controller(), muted);
         })?;
     }
@@ -574,13 +589,19 @@ fn keep_time(app: AppHandle) {
             let _ = layout(&app); // turns the sound of the pages off or on
         }
         let chats = data.page.is_none() && window.is_visible().unwrap_or(true);
-        for account in data.accounts.iter().filter(|a| a.sleeps) {
+        for account in &data.accounts {
             let id = Some(&account.id);
-            let ticks = unseen.entry(account.id.clone()).or_default();
+            // A page nobody has looked at yet gives its memory back at the first tick.
+            let ticks = unseen.entry(account.id.clone()).or_insert(LOW_AFTER - 1);
             *ticks = if chats && (data.active.as_ref() == id || data.split.as_ref() == id) { 0 } else { *ticks + 1 };
-            if let (true, Some(webview)) = (*ticks >= SLEEP_AFTER, app.get_webview(&account.id)) {
-                let _ = webview.with_webview(|w| {
-                    if let Err(e) = native::pause(&w.controller()) {
+            let pause = account.sleeps && *ticks >= SLEEP_AFTER;
+            let low = *ticks >= LOW_AFTER && !pause;
+            if let (true, Some(webview)) = (low || pause, app.get_webview(&account.id)) {
+                let _ = webview.with_webview(move |w| {
+                    if low {
+                        let _ = native::set_low_memory(&w.controller(), true);
+                    }
+                    if let (true, Err(e)) = (pause, native::pause(&w.controller())) {
                         eprintln!("cannot pause the page: {e}");
                     }
                 });
@@ -617,6 +638,8 @@ fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
             data.open(id.map(Into::into));
         }
     })?;
+    arrange(app, false)?;
+    std::thread::sleep(SETTLE);
     layout(app)
 }
 

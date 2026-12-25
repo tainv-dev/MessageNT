@@ -184,13 +184,22 @@ function edit(what, account) {
 const clock = (minute) => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
 const minuteOf = (text) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3));
 
-const showPage = (page) => invoke("show_page", { page }).catch((e) => alert(e));
+async function showPage(page) {
+  if (page && !data.page) {
+    // Drawn behind the chat page first, so that one does not leave an empty window.
+    update({ ...data, page });
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }
+  invoke("show_page", { page }).catch((e) => alert(e));
+}
 
 function setOn(a, on) {
   if (switching.has(a.id)) return;
   switching.add(a.id);
+  a.on = on; // at once: opening the page takes a moment
+  render();
   invoke("set_on", { id: a.id, on })
-    .catch((e) => alert(e))
+    .catch((e) => { a.on = !on; render(); alert(e); })
     .finally(() => switching.delete(a.id));
 }
 
@@ -554,18 +563,31 @@ function renderTheme() {
   const b = document.querySelector("#theme");
   b.innerHTML = `${dark ? MOON : SUN}<span>${dark ? "Nền tối" : "Nền sáng"}</span>`;
   b.ariaLabel = b.title = dark ? "Đổi sang nền sáng" : "Đổi sang nền tối";
-  b.onclick = () => invoke("set_theme", { theme: dark ? "light" : "dark" }).catch((e) => alert(e));
+  b.onclick = () => document.startViewTransition(() => invoke("set_theme", { theme: dark ? "light" : "dark" }).catch((e) => alert(e)));
+  if (pictures.scene !== sceneOf()) showScene(sceneOf());
+}
 
-  const scene = sceneOf();
-  const style = document.documentElement.style;
-  style.setProperty("--day", `url("images/${scene}-light.webp")`);
-  style.setProperty("--night", `url("images/${scene}-dark.webp")`);
-  ["--day-tone", "--night-tone", "--day-veil", "--night-veil"].forEach((name, i) => style.setProperty(name, scenes[scene][i + 1]));
+// Both pictures of a newly chosen set are decoded before they are shown, or the window would be blank for a moment.
+let pictures = {};
+async function showScene(scene) {
+  const first = !pictures.scene;
+  const [light, dark] = ["light", "dark"].map((theme) => Object.assign(new Image(), { src: `images/${scene}-${theme}.webp` }));
+  pictures = { scene, light, dark };
+  const show = () => {
+    const style = document.documentElement.style;
+    style.setProperty("--day", `url("${light.src}")`);
+    style.setProperty("--night", `url("${dark.src}")`);
+    ["--day-tone", "--night-tone", "--day-veil", "--night-veil"].forEach((name, i) => style.setProperty(name, scenes[scene][i + 1]));
+  };
+  if (first) return show();
+  await Promise.allSettled([light.decode(), dark.decode()]);
+  if (pictures.scene === scene) document.startViewTransition(show); // else another one was chosen meanwhile
 }
 
 function update(next) {
   const moved = next.active !== data.active;
   if (data.page === "accounts" && next.page !== "accounts") editing = null;
+  document.body.classList.toggle("covered", !data.page);
   data = next;
   render();
   if (moved) rows.querySelector(".open-left")?.scrollIntoView({ block: "nearest" });
