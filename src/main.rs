@@ -9,7 +9,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::{NewWindowResponse, PermissionKind, PermissionResponse, WebviewBuilder},
     window::WindowBuilder,
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, Url, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, Theme, Url, WebviewUrl,
     Window, WindowEvent,
 };
 
@@ -57,6 +57,9 @@ struct Account {
 struct Data {
     accounts: Vec<Account>,
     active: Option<String>,
+    /// `None` follows Windows. Files saved before this setting existed have no such field.
+    #[serde(default)]
+    theme: Option<Theme>,
     #[serde(skip_deserializing)]
     unread: HashMap<String, u32>,
 }
@@ -279,6 +282,15 @@ async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String
     run().map_err(|e| e.to_string())
 }
 
+/// Also switches the pages inside, for the services that follow the system theme.
+#[tauri::command]
+async fn set_theme(app: AppHandle, theme: Option<Theme>) -> std::result::Result<(), String> {
+    app.set_theme(theme);
+    app.state::<Store>()
+        .update(&app, |data| data.theme = theme)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn rename(app: AppHandle, id: String, name: String) -> std::result::Result<(), String> {
     let name = name.trim();
@@ -326,7 +338,7 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, rename, remove
+            state, select, add, rename, remove, set_theme
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -339,6 +351,7 @@ fn main() {
                 Err(e) => return Err(e.into()),
             };
             let accounts = data.accounts.clone();
+            app.handle().set_theme(data.theme);
             app.manage(Store {
                 file,
                 data: Mutex::new(data),

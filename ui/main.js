@@ -8,6 +8,12 @@ const services = {
 };
 const PLUS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const CROSS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+// In the order the button steps through them. Icons: lucide (ISC).
+const themes = [
+  { value: null, label: "Tự động", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
+  { value: "light", label: "Sáng", hint: "Giao diện sáng", icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>' },
+  { value: "dark", label: "Tối", hint: "Giao diện tối", icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
+];
 let data = { accounts: [], active: null, unread: {} };
 let current = "zalo";
 let adding = false;
@@ -152,11 +158,21 @@ function render() {
     }),
   );
   renderAccounts();
+  renderTheme();
   const empty = document.querySelector("#empty");
   empty.hidden = of(current).length > 0;
   empty.querySelector("h1").textContent = `Chưa có tài khoản ${label}`;
   empty.querySelector("button").textContent = `Thêm tài khoản ${label}`;
   empty.querySelector("button").onclick = addAccount;
+}
+
+function renderTheme() {
+  const i = Math.max(0, themes.findIndex((t) => t.value === (data.theme ?? null)));
+  const next = themes[(i + 1) % themes.length];
+  const b = document.querySelector("#theme");
+  b.innerHTML = `<svg class="line" viewBox="0 0 24 24" aria-hidden="true">${themes[i].icon}</svg>${themes[i].label}`;
+  b.ariaLabel = b.title = `${themes[i].hint}. Bấm để đổi sang: ${next.label}`;
+  b.onclick = () => invoke("set_theme", { theme: next.value }).catch((e) => alert(e));
 }
 
 function update(next) {
