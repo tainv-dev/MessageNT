@@ -86,7 +86,7 @@ pub fn hook_notifications(
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let key = NEXT.fetch_add(1, Ordering::Relaxed);
         SHOWN.with_borrow_mut(|shown| {
-            shown.insert(key, notification);
+            shown.insert(key, notification.clone());
             if shown.len() > 50 {
                 shown.pop_first();
             }
@@ -104,7 +104,10 @@ pub fn hook_notifications(
             });
         })?;
         // Only after ours is up: if it failed, WebView2 still shows its own.
-        unsafe { args.SetHandled(true) }
+        unsafe {
+            args.SetHandled(true)?;
+            notification.ReportShown()
+        }
     }));
     let mut token = 0;
     unsafe {

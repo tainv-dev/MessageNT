@@ -8,6 +8,7 @@ const services = {
 const PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 let data = { accounts: [], active: null, unread: {} };
 let current = "zalo";
+let adding = false;
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
 const unread = (accounts) => accounts.reduce((sum, a) => sum + (data.unread[a.id] ?? 0), 0);
@@ -45,9 +46,13 @@ function openService(service) {
 }
 
 function addAccount() {
+  if (adding) return; // a double click must not add two accounts
+  adding = true;
   const id = crypto.randomUUID().replaceAll("-", "");
   const name = `${services[current].label} ${of(current).length + 1}`;
-  invoke("add", { account: { id, service: current, name } }).catch((e) => alert(e));
+  invoke("add", { account: { id, service: current, name } })
+    .catch((e) => alert(e))
+    .finally(() => { adding = false; });
 }
 
 function render() {
