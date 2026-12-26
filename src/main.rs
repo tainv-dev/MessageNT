@@ -14,11 +14,15 @@ use tauri::{
 };
 
 // Must match the sizes in ui/style.css.
-const SIDEBAR: f64 = 72.0;
-const TOPBAR: f64 = 48.0;
-/// Only in split view: the gap between the sides, and the narrowest side.
-const GAP: f64 = 8.0;
-const MIN_PANE: f64 = 280.0;
+const SIDEBAR: f64 = 256.0;
+/// The left column folded down to the pictures.
+const SLIM: f64 = 80.0;
+const TOPBAR: f64 = 44.0;
+/// Around the pages, and between the two of a split view.
+const GAP: f64 = 10.0;
+/// The narrowest side of a split view.
+const MIN_PANE: f64 = 270.0;
+const RADIUS: f64 = 12.0;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -79,6 +83,9 @@ struct Data {
     /// How much of the width the left side gets; half if never changed.
     #[serde(default)]
     ratio: Option<f64>,
+    /// The left column is folded.
+    #[serde(default)]
+    slim: bool,
     /// The account that was open before `active`.
     #[serde(skip)]
     previous: Option<String>,
@@ -115,6 +122,7 @@ impl Data {
             self.active = previous.or_else(first);
         }
         self.split = Some(id.into());
+        self.slim = true; // two pages need the room
     }
 
     /// If the removed account was open, its nearest neighbour in the same app opens.
@@ -257,6 +265,15 @@ fn raise_resize_edges(window: &Window) -> tauri::Result<()> {
     window.set_resizable(true)
 }
 
+/// A narrow window always folds the left column, so two pages still fit. Same sum as `slim` in ui/main.js.
+fn sidebar(slim: bool, width: f64) -> f64 {
+    if slim || width < SIDEBAR + 2.0 * MIN_PANE + 2.0 * GAP {
+        SLIM
+    } else {
+        SIDEBAR
+    }
+}
+
 /// Width of the left side and where the right side starts. Same sum as `body.split` in style.css.
 fn split_at(width: f64, ratio: f64) -> (f64, f64) {
     let most = (width - GAP - MIN_PANE).max(MIN_PANE);
@@ -268,10 +285,13 @@ fn split_at(width: f64, ratio: f64) -> (f64, f64) {
 /// Hidden pages keep running, so they still receive messages.
 fn layout(app: &AppHandle) -> Result<()> {
     let window = app.get_window("main").ok_or("no window")?;
-    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    let scale = window.scale_factor()?;
+    let size = window.inner_size()?.to_logical::<f64>(scale);
     let data = app.state::<Store>().data.lock().unwrap().clone();
     let window_visible = window.is_visible()? && !data.managing;
-    let width = size.width - SIDEBAR;
+    let sidebar = sidebar(data.slim, size.width);
+    let width = size.width - sidebar - GAP;
+    let height = (size.height - TOPBAR - GAP).max(1.0);
     let (left, right) = split_at(width, data.ratio.unwrap_or(0.5));
     for account in &data.accounts {
         let Some(webview) = app.get_webview(&account.id) else {
@@ -287,9 +307,15 @@ fn layout(app: &AppHandle) -> Result<()> {
         };
         let visible = window_visible && place.is_some();
         if let (true, Some((x, width))) = (window_visible, place) {
+            let size = LogicalSize::new(width.max(1.0), height);
             webview.set_bounds(Rect {
-                position: LogicalPosition::new(SIDEBAR + x, TOPBAR).into(),
-                size: LogicalSize::new(width.max(1.0), (size.height - TOPBAR).max(1.0)).into(),
+                position: LogicalPosition::new(sidebar + x, TOPBAR).into(),
+                size: size.into(),
+            })?;
+            let size = size.to_physical::<i32>(scale);
+            let radius = (RADIUS * scale).round() as i32;
+            webview.with_webview(move |w| {
+                let _ = native::round_corners(&w.controller(), (size.width, size.height), radius);
             })?;
             webview.show()?;
         } else {
@@ -379,13 +405,25 @@ async fn manage(app: AppHandle, open: bool) -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Folds or unfolds the left column.
+#[tauri::command]
+async fn set_slim(app: AppHandle, slim: bool) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.slim = slim)
+        .and_then(|_| layout(&app))
+        .map_err(|e| e.to_string())
+}
+
 /// `None` ends split view.
 #[tauri::command]
 async fn pin(app: AppHandle, id: Option<String>) -> std::result::Result<(), String> {
     let run = || -> Result<()> {
         app.state::<Store>().update(&app, |data| match &id {
             Some(id) => data.pin(id),
-            None => data.split = None,
+            None => {
+                data.split = None;
+                data.slim = false;
+            }
         })?;
         layout(&app)?;
         match id.and_then(|id| app.get_webview(&id)) {
@@ -510,8 +548,8 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, customize, remove, set_on, set_theme, pin, set_ratio,
-            manage
+            state, select, add, customize, remove, set_on, set_theme, set_slim, pin,
+            set_ratio, manage
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -534,7 +572,7 @@ fn main() {
             let window = WindowBuilder::new(app, "main")
                 .title("MessageNT")
                 .inner_size(1280.0, 800.0)
-                .min_inner_size(SIDEBAR + 2.0 * MIN_PANE + GAP, 480.0)
+                .min_inner_size(SLIM + 2.0 * (MIN_PANE + GAP), 480.0)
                 .build()?;
             let ui = window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize(),
@@ -653,10 +691,16 @@ mod tests {
 
     #[test]
     fn both_sides_stay_wide_enough() {
-        assert_eq!(split_at(1208.0, 0.5), (600.0, 608.0));
-        assert_eq!(split_at(1208.0, 0.0), (280.0, 288.0));
-        assert_eq!(split_at(1208.0, 1.0), (920.0, 928.0));
-        assert_eq!(split_at(568.0, 0.9), (280.0, 288.0));
+        assert_eq!(split_at(1190.0, 0.5), (590.0, 600.0));
+        assert_eq!(split_at(1190.0, 0.0), (270.0, 280.0));
+        assert_eq!(split_at(1190.0, 1.0), (910.0, 920.0));
+        // The narrowest window, and the narrowest one with an unfolded column.
+        for (slim, window) in [(true, 640.0), (false, 816.0)] {
+            let width = window - sidebar(slim, window) - GAP;
+            assert_eq!(split_at(width, 0.9), (270.0, 280.0));
+            assert_eq!(width, 550.0);
+        }
+        assert_eq!(sidebar(false, 815.0), SLIM);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 const { invoke } = window.__TAURI__.core;
+const narrow = matchMedia("(max-width: 815.9px)"); // below this the left column is always folded, see sidebar in main.rs
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 // Official icons, taken from chat.zalo.me, web.telegram.org and facebook.com.
 const services = {
@@ -7,34 +8,33 @@ const services = {
   facebook: { label: "Facebook", icon: "icons/facebook.png" },
 };
 // lucide (ISC)
-const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>';
+const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg>';
 const TRASH = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
 const USER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
 const PENCIL = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.17 6.83a2.82 2.82 0 0 0-4-4L4 16l-2 6 6-2zM15 5l4 4"/></svg>';
 // In the order the button steps through them. Icons: lucide (ISC).
 const themes = [
-  { value: null, label: "Tự động", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
-  { value: "light", label: "Sáng", hint: "Giao diện sáng", icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>' },
-  { value: "dark", label: "Tối", hint: "Giao diện tối", icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
+  { value: null, label: "Theo Windows", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
+  { value: "light", label: "Nền sáng", hint: "Giao diện sáng", icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>' },
+  { value: "dark", label: "Nền tối", hint: "Giao diện tối", icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
 ];
 const colors = {
-  blue: ["Xanh dương", "#2563eb"],
-  green: ["Xanh lá", "#15803d"],
-  amber: ["Vàng nâu", "#a16207"],
-  red: ["Đỏ", "#dc2626"],
-  purple: ["Tím", "#7c3aed"],
-  teal: ["Xanh ngọc", "#0e7490"],
-  pink: ["Hồng", "#be185d"],
+  blue: ["Xanh dương", "#5fb0ff", "#2459ee"],
+  green: ["Xanh lá", "#6ad391", "#178a4c"],
+  amber: ["Vàng cam", "#ffc55c", "#e07a1f"],
+  red: ["Đỏ cam", "#ff9f6b", "#e8364f"],
+  purple: ["Tím", "#9a86f5", "#5446cf"],
+  teal: ["Xanh ngọc", "#3ec6a8", "#12798a"],
+  pink: ["Hồng", "#ffa3c4", "#d43a86"],
 };
 let data = { accounts: [], active: null, split: null, unread: {} };
-let current = "zalo";
 let adding = false;
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
 let editing = null; // on the accounts page: { what: "look" | "remove", account, el }
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
-const unread = (accounts) => accounts.reduce((sum, a) => sum + (data.unread[a.id] ?? 0), 0);
+const sorted = () => Object.keys(services).flatMap(of); // as shown in the left column
 
 function icon(src) {
   const img = document.createElement("img");
@@ -44,7 +44,6 @@ function icon(src) {
   return img;
 }
 
-const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // --ease in style.css
 const same = (a, b) =>
   a.nodeName === b.nodeName && a.classList?.[0] === b.classList?.[0] && a.dataset?.key === b.dataset?.key;
 
@@ -80,16 +79,6 @@ function patch(old, node) {
   return old;
 }
 
-// Tabs slide to their new place when one beside them grows, appears or goes.
-function glide(row, change) {
-  const before = new Map([...row.children].map((e) => [e, e.getBoundingClientRect().x]));
-  change();
-  for (const e of row.children) {
-    const dx = before.get(e) - e.getBoundingClientRect().x;
-    if (dx) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
-  }
-}
-
 function button(content, onclick, className = "") {
   const b = document.createElement("button");
   b.append(...content);
@@ -116,28 +105,23 @@ function lamp(count) {
 
 // Accounts added before colors existed get one from their id, so it never changes by itself.
 const colorOf = (a) => (colors[a.color] ? a.color : Object.keys(colors)[parseInt(a.id.slice(0, 2), 16) % 7]);
-const paint = (el, a) => el.style.setProperty("--mark", colors[colorOf(a)][1]);
+function paint(el, color) {
+  el.style.setProperty("--from", colors[color][1]);
+  el.style.setProperty("--to", colors[color][2]);
+}
 const picture = (a) => (a.avatar ? [icon(a.avatar)] : []);
 
-function openService(service) {
-  current = service;
-  const first = of(service).find((a) => a.id === data.active) ?? of(service)[0];
-  invoke("select", { id: first?.id ?? null });
-  render();
-}
-
-function addAccount(service = current) {
+function addAccount(service) {
   if (adding) return; // a double click must not add two accounts
-  current = service;
   adding = true;
   const id = crypto.randomUUID().replaceAll("-", "");
-  const names = of(current).map((a) => a.name);
+  const names = of(service).map((a) => a.name);
   let n = 1;
-  while (names.includes(`${services[current].label} ${n}`)) n++;
+  while (names.includes(`${services[service].label} ${n}`)) n++;
   const used = data.accounts.map(colorOf);
   const all = Object.keys(colors);
   const color = all.find((c) => !used.includes(c)) ?? all[used.length % all.length];
-  invoke("add", { account: { id, service: current, name: `${services[current].label} ${n}`, color } })
+  invoke("add", { account: { id, service, name: `${services[service].label} ${n}`, color } })
     .catch((e) => alert(e))
     .finally(() => { adding = false; });
 }
@@ -176,17 +160,26 @@ function sideButton() {
   return [b];
 }
 
-function tab(a) {
-  const pinned = a.id === data.split;
-  const name = document.createElement("span");
-  name.textContent = a.name;
-  const b = button([...(pinned ? [icon(services[a.service].icon)] : []), ...picture(a), name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "tab");
+// The account's picture with the app's icon in the corner.
+function tile(a) {
+  const pic = element("span", "pic", ...picture(a));
+  if (!a.avatar) pic.innerHTML = USER;
+  const t = element("span", "tile", pic, icon(services[a.service].icon));
+  paint(t, colorOf(a));
+  return t;
+}
+
+function accountButton(a) {
+  const text = element("span", "text", element("b", "", a.name), element("small", "", a.on ? services[a.service].label : "Đang tắt"));
+  const b = button([tile(a), text, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "row");
+  const [left, right] = data.managing ? [] : [a.id === data.active, a.id === data.split];
   b.dataset.key = a.id;
-  b.ariaPressed = pinned || a.id === data.active;
-  b.title = a.on ? "Bấm đúp để đổi tên, màu và ảnh" : "Đang tắt";
-  b.ondblclick = () => { edit("look", a); manage(true); };
+  b.ariaPressed = !!(left || right);
+  b.classList.toggle("open-left", !!left);
+  b.classList.toggle("open-right", !!right);
   b.classList.toggle("off", !a.on);
-  paint(b, a);
+  b.title = `${a.name}${right ? ", đang mở bên phải" : ""}. Bấm đúp để đổi tên, màu và ảnh`;
+  b.ondblclick = () => { edit("look", a); manage(true); };
   return b;
 }
 
@@ -236,11 +229,11 @@ function lookEditor(a) {
   };
   name.onblur = saveName;
 
-  const swatches = Object.entries(colors).map(([key, [label, hex]]) => {
+  const swatches = Object.entries(colors).map(([key, [label]]) => {
     const b = button([], () => save({ color: key }), "swatch");
     b.ariaLabel = b.title = label;
     b.dataset.color = key;
-    b.style.setProperty("--mark", hex);
+    paint(b, key);
     return b;
   });
   const clear = button(["Bỏ ảnh"], () => save({ avatar: null }));
@@ -283,11 +276,12 @@ function removeQuestion(a) {
 }
 
 function renderAccounts() {
-  const pinned = data.accounts.find((a) => a.id === data.split);
-  const others = of(current).filter((a) => a.id !== data.split);
-  const row = document.querySelector("#accounts");
-  glide(row, () => fill(row, data.managing ? [] : others.map(tab)));
-  fill(document.querySelector("#pinned"), pinned && !data.managing ? [tab(pinned)] : []);
+  const list = sorted();
+  fill(document.querySelector("#accounts"), list.map(accountButton));
+  const at = data.managing ? -1 : list.findIndex((a) => a.id === data.active);
+  const thumb = document.querySelector("#thumb");
+  thumb.style.opacity = at < 0 ? 0 : 1;
+  if (at >= 0) thumb.style.transform = `translateY(${at * 62}px)`; // a row and the gap below it
   fill(document.querySelector("#side"), sideButton());
 }
 
@@ -299,17 +293,14 @@ function element(tag, className, ...content) {
 }
 
 function accountRow(a) {
-  const photo = element("span", "photo", ...picture(a));
-  if (!a.avatar) photo.innerHTML = USER;
   const state = element("small", "", a.on ? "Đang bật" : "Đang tắt");
-  const open = button([photo, element("span", "who", a.name, state), ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "open");
+  const open = button([tile(a), element("span", "who", a.name, state), ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "open");
   open.title = `Mở ${a.name}`;
   const row = element("li", "account", open,
     iconButton(PENCIL, `Đổi tên, màu và ảnh của ${a.name}`, () => edit("look", a)),
     iconButton(TRASH, `Xoá ${a.name}`, () => edit("remove", a)),
     powerSwitch(a));
   row.dataset.key = a.id;
-  paint(row, a);
   return row;
 }
 
@@ -350,31 +341,31 @@ function renderPage() {
 }
 
 function render() {
-  const { label } = services[current];
-  fill(document.querySelector("#apps"),
-    Object.entries(services).map(([key, s]) => {
-      const b = button([icon(s.icon), s.label, ...lamp(unread(of(key)))], () => openService(key));
-      b.ariaPressed = !data.managing && key === current;
-      return b;
-    }),
-  );
+  const slim = data.slim || narrow.matches;
+  document.body.classList.toggle("slim", slim);
+  const fold = document.querySelector("#fold");
+  fold.hidden = narrow.matches;
+  fold.ariaLabel = fold.title = slim ? "Mở rộng cột trái" : "Thu gọn cột trái";
+  fold.onclick = () => invoke("set_slim", { slim: !data.slim }).catch((e) => alert(e));
   const m = document.querySelector("#manage");
   m.ariaPressed = !!data.managing;
   m.onclick = () => manage(!data.managing);
   renderAccounts();
   renderPage();
   renderTheme();
-  renderSides(label);
+  renderSides();
 }
 
-function renderSides(label) {
+function renderSides() {
   const account = (id) => data.accounts.find((a) => a.id === id);
   const [left, right] = [account(data.active), account(data.split)];
   document.body.classList.toggle("split", !!right);
   if (!dragging) document.body.style.setProperty("--ratio", data.ratio ?? 0.5);
 
-  const none = [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`, () => addAccount()];
-  renderEmpty("#left", left ? offPage(left) : of(current).length === 0 ? none : null);
+  const none = data.accounts.length
+    ? ["Chưa mở tài khoản nào", "Chọn một tài khoản ở cột bên trái"]
+    : ["Chưa có tài khoản", "Đăng nhập một lần, lần sau mở app là vào thẳng", "Thêm tài khoản", () => manage(true)];
+  renderEmpty("#left", left ? offPage(left) : none);
   renderEmpty("#right", right ? offPage(right) : null);
 }
 
@@ -393,6 +384,7 @@ function renderEmpty(side, content) {
   const [title, text, action, onclick] = content;
   empty.querySelector("h1").textContent = title;
   empty.querySelector("p").textContent = text;
+  empty.querySelector("button").hidden = !action;
   empty.querySelector("button").textContent = action;
   empty.querySelector("button").onclick = onclick;
 }
@@ -401,18 +393,17 @@ function renderTheme() {
   const i = Math.max(0, themes.findIndex((t) => t.value === (data.theme ?? null)));
   const next = themes[(i + 1) % themes.length];
   const b = document.querySelector("#theme");
-  b.innerHTML = `<svg class="line" viewBox="0 0 24 24" aria-hidden="true">${themes[i].icon}</svg>${themes[i].label}`;
+  b.innerHTML = `<svg class="line" viewBox="0 0 24 24" aria-hidden="true">${themes[i].icon}</svg><span>${themes[i].label}</span>`;
   b.ariaLabel = b.title = `${themes[i].hint}. Bấm để đổi sang: ${next.label}`;
   b.onclick = () => invoke("set_theme", { theme: next.value }).catch((e) => alert(e));
 }
 
 function update(next) {
-  if (next.active !== data.active || next.split !== data.split) {
-    current = next.accounts.find((a) => a.id === next.active)?.service ?? current;
-  }
+  const moved = next.active !== data.active;
   if (data.managing && !next.managing) editing = null;
   data = next;
   render();
+  if (moved) document.querySelector("#accounts .open-left")?.scrollIntoView({ block: "nearest" });
 }
 
 async function showMaximized() {
@@ -443,7 +434,7 @@ async function setRatio(ratio, save) {
 }
 function ratioAt(x) {
   const box = document.querySelector("main").getBoundingClientRect();
-  return Math.min(1, Math.max(0, (x - box.left - 4) / (box.width - 8)));
+  return Math.min(1, Math.max(0, (x - box.left - 5) / (box.width - 10)));
 }
 divider.onpointerdown = (e) => {
   dragging = true;
@@ -458,12 +449,13 @@ divider.onlostpointercapture = () => {
 divider.ondblclick = () => setRatio(0.5, true);
 divider.onkeydown = (e) => {
   const step = { ArrowLeft: -40, ArrowRight: 40 }[e.key];
-  if (step) setRatio(ratioAt(divider.getBoundingClientRect().x + 4 + step), true);
+  if (step) setRatio(ratioAt(divider.getBoundingClientRect().x + 5 + step), true);
 };
 
 document.querySelector("#minimize").onclick = () => appWindow.minimize();
 document.querySelector("#maximize").onclick = () => appWindow.toggleMaximize();
 document.querySelector("#close").onclick = () => appWindow.close();
+narrow.onchange = render;
 appWindow.onResized(showMaximized);
 showMaximized();
 

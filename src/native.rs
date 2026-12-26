@@ -20,6 +20,8 @@ use windows::{
     core::{w, Interface, Result, HSTRING, PWSTR},
     Foundation::TypedEventHandler,
     Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
         System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
@@ -59,6 +61,18 @@ pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) -> Result
                 COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
             })
     }
+}
+
+/// Pages are square windows of their own, so CSS cannot round them. All sizes in physical pixels.
+pub fn round_corners(controller: &ICoreWebView2Controller, size: (i32, i32), radius: i32) -> Result<()> {
+    let mut window = HWND::default();
+    unsafe {
+        controller.ParentWindow(&mut window)?;
+        // Windows owns the region from here on.
+        let region = CreateRoundRectRgn(0, 0, size.0 + 1, size.1 + 1, radius * 2, radius * 2);
+        SetWindowRgn(window, Some(region), true);
+    }
+    Ok(())
 }
 
 /// The right-click items that make sense in a chat. Back, Refresh, Print, Inspect and the like go.
