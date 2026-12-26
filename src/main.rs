@@ -1,0 +1,372 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod native;
+
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::{NewWindowResponse, PermissionKind, PermissionResponse, WebviewBuilder},
+    window::WindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, Url, WebviewUrl,
+    Window, WindowEvent,
+};
+
+// Must match the sizes in ui/style.css.
+const SIDEBAR: f64 = 72.0;
+const TOPBAR: f64 = 48.0;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Service {
+    Zalo,
+    Telegram,
+    Facebook,
+}
+
+impl Service {
+    fn url(self) -> &'static str {
+        match self {
+            Service::Zalo => "https://chat.zalo.me/",
+            Service::Telegram => "https://web.telegram.org/a/",
+            Service::Facebook => "https://www.facebook.com/messages/",
+        }
+    }
+
+    fn domains(self) -> &'static [&'static str] {
+        match self {
+            Service::Zalo => &["zalo.me"],
+            Service::Telegram => &["telegram.org"],
+            Service::Facebook => &["facebook.com", "messenger.com"],
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Account {
+    /// 32 hex digits: the webview label and the name of its browser profile.
+    id: String,
+    service: Service,
+    name: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Data {
+    accounts: Vec<Account>,
+    active: Option<String>,
+    #[serde(skip_deserializing)]
+    unread: HashMap<String, u32>,
+}
+
+struct Store {
+    file: PathBuf,
+    data: Mutex<Data>,
+}
+
+impl Store {
+    /// Changes the data, writes it to disk, then tells the UI.
+    fn update(&self, app: &AppHandle, change: impl FnOnce(&mut Data)) -> Result<()> {
+        let mut data = self.data.lock().unwrap();
+        change(&mut data);
+        let tmp = self.file.with_extension("tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&*data)?)?;
+        fs::rename(&tmp, &self.file)?;
+        app.emit_to("ui", "state", &*data)?;
+        Ok(())
+    }
+}
+
+fn profile(id: &str) -> Result<[u8; 16]> {
+    if id.len() != 32 {
+        return Err("bad account id".into());
+    }
+    Ok(u128::from_str_radix(id, 16)?.to_be_bytes())
+}
+
+/// Unread count from titles like "(3) Messenger" or "Zalo (3)".
+fn unread(title: &str) -> u32 {
+    title
+        .split('(')
+        .skip(1)
+        .filter_map(|part| part.split(')').next())
+        .find_map(|n| n.trim_end_matches('+').parse().ok())
+        .unwrap_or(0)
+}
+
+#[derive(Debug, PartialEq)]
+enum Popup {
+    InApp,
+    Browser,
+    Block,
+}
+
+/// Calls and login popups stay in the app; links people send open in the real browser.
+fn popup(service: Service, url: &Url) -> Popup {
+    if url.as_str() == "about:blank" {
+        return Popup::InApp;
+    }
+    if !matches!(url.scheme(), "http" | "https") {
+        return Popup::Block;
+    }
+    let host = url.host_str().unwrap_or_default();
+    // Facebook wraps outside links in this redirect host.
+    let redirect = matches!(host, "l.facebook.com" | "lm.facebook.com");
+    let own = service
+        .domains()
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    if own && !redirect {
+        Popup::InApp
+    } else {
+        Popup::Browser
+    }
+}
+
+fn open_account(window: &Window, account: &Account) -> Result<()> {
+    let service = account.service;
+    let id = account.id.clone();
+    let builder = WebviewBuilder::new(&account.id, WebviewUrl::External(service.url().parse()?))
+        .profile_identifier(profile(&account.id)?)
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Notifications => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
+        .on_new_window(move |url, _| match popup(service, &url) {
+            Popup::InApp => NewWindowResponse::Allow,
+            Popup::Browser => {
+                native::open_in_browser(&url);
+                NewWindowResponse::Deny
+            }
+            Popup::Block => NewWindowResponse::Deny,
+        })
+        .on_document_title_changed(move |webview, title| {
+            let app = webview.app_handle();
+            let store = app.state::<Store>();
+            let mut data = store.data.lock().unwrap();
+            let count = unread(&title);
+            if data.unread.insert(id.clone(), count) != Some(count) {
+                #[cfg(debug_assertions)]
+                eprintln!("[unread] {service:?} {} -> {count}", &id[..4]);
+                let _ = app.emit_to("ui", "state", &*data);
+            }
+        });
+    // Created off screen, so a hidden account does not flash over the visible one.
+    let webview = window.add_child(
+        builder,
+        LogicalPosition::new(-20000.0, 0.0),
+        LogicalSize::new(1000.0, 700.0),
+    )?;
+    let app = window.app_handle().clone();
+    let account = account.clone();
+    webview.with_webview(move |w| {
+        if let Err(e) = native::hook_notifications(&w.controller(), app, account) {
+            eprintln!("notifications unavailable: {e}");
+        }
+    })?;
+    Ok(())
+}
+
+/// Shows the active account below the top bar and hides the others.
+/// Hidden pages keep running, so they still receive messages.
+fn layout(app: &AppHandle) -> Result<()> {
+    let window = app.get_window("main").ok_or("no window")?;
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    let data = app.state::<Store>().data.lock().unwrap().clone();
+    let window_visible = window.is_visible()?;
+    for account in &data.accounts {
+        let Some(webview) = app.get_webview(&account.id) else {
+            continue;
+        };
+        let visible = window_visible && data.active.as_ref() == Some(&account.id);
+        if visible {
+            webview.set_bounds(Rect {
+                position: LogicalPosition::new(SIDEBAR, TOPBAR).into(),
+                size: LogicalSize::new(
+                    (size.width - SIDEBAR).max(1.0),
+                    (size.height - TOPBAR).max(1.0),
+                )
+                .into(),
+            })?;
+            webview.show()?;
+        } else {
+            webview.hide()?;
+        }
+        webview.with_webview(move |w| {
+            let _ = native::set_low_memory(&w.controller(), !visible);
+        })?;
+    }
+    Ok(())
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        let _ = layout(app);
+    }
+}
+
+fn activate(app: &AppHandle, id: &str) -> Result<()> {
+    app.state::<Store>().update(app, |data| {
+        if data.accounts.iter().any(|a| a.id == id) {
+            data.active = Some(id.into());
+        }
+    })?;
+    layout(app)
+}
+
+#[tauri::command]
+fn state(store: State<Store>) -> Data {
+    store.data.lock().unwrap().clone()
+}
+
+#[tauri::command]
+async fn select(app: AppHandle, id: String) -> std::result::Result<(), String> {
+    activate(&app, &id).map_err(|e| e.to_string())
+}
+
+// Async on purpose: creating a webview from a sync command deadlocks on Windows.
+#[tauri::command]
+async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String> {
+    let run = || -> Result<()> {
+        profile(&account.id)?;
+        if app.get_webview(&account.id).is_some() {
+            return Err("account already exists".into());
+        }
+        open_account(&app.get_window("main").ok_or("no window")?, &account)?;
+        let id = account.id.clone();
+        app.state::<Store>()
+            .update(&app, |data| data.accounts.push(account.clone()))?;
+        activate(&app, &id)
+    };
+    run().map_err(|e| e.to_string())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_window(app)
+        }))
+        .invoke_handler(tauri::generate_handler![state, select, add])
+        .setup(|app| {
+            let dir = app.path().app_local_data_dir()?;
+            fs::create_dir_all(&dir)?;
+            let file = dir.join("accounts.json");
+            // A damaged file stops the start instead of being overwritten with an empty list.
+            let data: Data = match fs::read(&file) {
+                Ok(bytes) => serde_json::from_slice(&bytes)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
+                Err(e) => return Err(e.into()),
+            };
+            let accounts = data.accounts.clone();
+            app.manage(Store {
+                file,
+                data: Mutex::new(data),
+            });
+            native::register_app_id()?;
+
+            let window = WindowBuilder::new(app, "main")
+                .title("MessageNT")
+                .inner_size(1280.0, 800.0)
+                .min_inner_size(640.0, 480.0)
+                .build()?;
+            window.add_child(
+                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize(),
+                LogicalPosition::new(0.0, 0.0),
+                window.inner_size()?,
+            )?;
+            for account in &accounts {
+                open_account(&window, account)?;
+            }
+            layout(app.handle())?;
+
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &MenuItem::with_id(app, "open", "Mở MessageNT", true, None::<&str>)?,
+                    &MenuItem::with_id(app, "quit", "Thoát", true, None::<&str>)?,
+                ],
+            )?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().ok_or("no icon")?.clone())
+                .tooltip("MessageNT")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = layout(window.app_handle());
+                }
+                // A minimized window reports 0x0.
+                WindowEvent::Resized(size) if size.width > 0 => {
+                    let _ = layout(window.app_handle());
+                }
+                WindowEvent::ScaleFactorChanged { .. } => {
+                    let _ = layout(window.app_handle());
+                }
+                _ => {}
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("cannot start MessageNT");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unread_count_from_title() {
+        assert_eq!(unread("(3) Messenger | Facebook"), 3);
+        assert_eq!(unread("Zalo (12)"), 12);
+        assert_eq!(unread("(99+) Messenger"), 99);
+        assert_eq!(unread("Zalo Web"), 0);
+        assert_eq!(unread("An (work) (2)"), 2);
+    }
+
+    #[test]
+    fn popups_go_to_the_right_place() {
+        let go = |s, u: &str| popup(s, &u.parse().unwrap());
+        use Service::*;
+        assert_eq!(go(Facebook, "https://www.facebook.com/groupcall/x"), Popup::InApp);
+        assert_eq!(go(Facebook, "https://l.facebook.com/l.php?u=x"), Popup::Browser);
+        assert_eq!(go(Zalo, "https://notzalo.me/"), Popup::Browser);
+        assert_eq!(go(Telegram, "https://example.com/"), Popup::Browser);
+        assert_eq!(go(Telegram, "file:///C:/Windows/System32/calc.exe"), Popup::Block);
+        assert_eq!(go(Zalo, "about:blank"), Popup::InApp);
+    }
+
+    #[test]
+    fn account_ids_are_32_hex_digits() {
+        assert!(profile("00112233445566778899aabbccddeeff").is_ok());
+        assert!(profile("../../x").is_err());
+        assert!(profile("zz112233445566778899aabbccddeeff").is_err());
+    }
+}

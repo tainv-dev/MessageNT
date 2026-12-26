@@ -1,0 +1,6 @@
+{
+  "identifier": "ui",
+  "description": "Only our own UI may listen to app events; account pages get nothing.",
+  "webviews": ["ui"],
+  "permissions": ["core:event:default"]
+}
