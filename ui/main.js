@@ -490,5 +490,12 @@ narrow.onchange = render;
 appWindow.onResized(showMaximized);
 showMaximized();
 
+const percent = (n) => (n === null ? "–" : `${Math.round(n)}%`);
+window.__TAURI__.event.listen("usage", ({ payload: { ram, cpu, gpu } }) => {
+  const mb = ram / 2 ** 20;
+  const size = mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1024).toLocaleString("vi", { maximumFractionDigits: 1 })} GB`;
+  const fields = document.querySelectorAll("#usage dd");
+  [size, percent(cpu), percent(gpu)].forEach((text, i) => { fields[i].textContent = text; });
+});
 window.__TAURI__.event.listen("state", (e) => update(e.payload));
 invoke("state").then(update);

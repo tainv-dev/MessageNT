@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod native;
+mod usage;
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
@@ -588,6 +589,7 @@ fn main() {
             // Only now: the resize strips must be created after the pages, see raise_resize_edges.
             window.set_decorations(false)?;
             layout(app.handle())?;
+            usage::watch(app.handle().clone());
 
             let menu = Menu::with_items(
                 app,
