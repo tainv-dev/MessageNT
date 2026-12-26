@@ -1,3 +1,4 @@
 /target
 /gen
 .playwright-mcp/
+/dist

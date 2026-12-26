@@ -51,6 +51,13 @@ struct Account {
     id: String,
     service: Service,
     name: String,
+    /// Off: no page is open, so it uses no memory and gets no messages. The login stays.
+    #[serde(default = "on")]
+    on: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -292,6 +299,35 @@ async fn set_theme(app: AppHandle, theme: Option<Theme>) -> std::result::Result<
 }
 
 #[tauri::command]
+async fn set_on(app: AppHandle, id: String, on: bool) -> std::result::Result<(), String> {
+    let run = || -> Result<()> {
+        let store = app.state::<Store>();
+        let account = store.data.lock().unwrap().accounts.iter().find(|a| a.id == id).cloned();
+        let account = account.ok_or("no such account")?;
+        let webview = app.get_webview(&id);
+        if on && webview.is_none() {
+            let window = app.get_window("main").ok_or("no window")?;
+            open_account(&window, &account)?;
+            raise_resize_edges(&window)?;
+        }
+        store.update(&app, |data| {
+            if let Some(account) = data.accounts.iter_mut().find(|a| a.id == id) {
+                account.on = on;
+            }
+            if !on {
+                data.unread.remove(&id);
+            }
+        })?;
+        layout(&app)?;
+        if let (false, Some(webview)) = (on, webview) {
+            webview.close()?;
+        }
+        Ok(())
+    };
+    run().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn rename(app: AppHandle, id: String, name: String) -> std::result::Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
@@ -338,7 +374,7 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, rename, remove, set_theme
+            state, select, add, rename, remove, set_on, set_theme
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -371,7 +407,7 @@ fn main() {
             ui.with_webview(|w| {
                 let _ = native::trim_context_menu(&w.controller());
             })?;
-            for account in &accounts {
+            for account in accounts.iter().filter(|a| a.on) {
                 open_account(&window, account)?;
             }
             // Only now: the resize strips must be created after the pages, see raise_resize_edges.
@@ -451,6 +487,7 @@ mod tests {
             id: id.into(),
             service,
             name: id.into(),
+            on: true,
         };
         let mut data = Data {
             accounts: vec![
@@ -469,6 +506,13 @@ mod tests {
         data.remove("z1"); // the last Zalo: show the empty page, not Facebook
         assert_eq!(data.active, None);
         assert_eq!(data.accounts.len(), 1);
+    }
+
+    #[test]
+    fn accounts_saved_before_the_switch_existed_are_on() {
+        let read = |json| serde_json::from_str::<Account>(json).unwrap().on;
+        assert!(read(r#"{"id":"1","service":"zalo","name":"A"}"#));
+        assert!(!read(r#"{"id":"1","service":"zalo","name":"A","on":false}"#));
     }
 
     #[test]

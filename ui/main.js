@@ -8,6 +8,8 @@ const services = {
 };
 const PLUS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const CROSS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+// lucide (ISC)
+const POWER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>';
 // In the order the button steps through them. Icons: lucide (ISC).
 const themes = [
   { value: null, label: "Tự động", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
@@ -17,6 +19,7 @@ const themes = [
 let data = { accounts: [], active: null, unread: {} };
 let current = "zalo";
 let adding = false;
+const switching = new Set(); // ids whose page is opening or closing
 let editing = null; // { what: "rename" | "remove", account }
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
@@ -79,15 +82,31 @@ function edit(what, account) {
   render();
 }
 
+function setOn(a, on) {
+  if (switching.has(a.id)) return;
+  switching.add(a.id);
+  invoke("set_on", { id: a.id, on })
+    .catch((e) => alert(e))
+    .finally(() => switching.delete(a.id));
+}
+
+function powerSwitch(a) {
+  const b = iconButton(POWER, a.on ? `Tắt ${a.name}: trả RAM, ngừng báo tin` : `Bật ${a.name}`, () => setOn(a, !a.on));
+  b.classList.add("power");
+  b.setAttribute("role", "switch");
+  b.ariaChecked = a.on;
+  return b;
+}
+
 function tab(a) {
   const active = a.id === data.active;
-  const name = button([a.name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }));
+  const name = button([a.name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "name");
   name.ariaPressed = active;
   name.title = "Bấm đúp để đổi tên";
   name.ondblclick = () => edit("rename", a);
   const div = document.createElement("div");
   div.className = "tab";
-  div.append(name);
+  div.append(powerSwitch(a), name);
   if (active) div.append(iconButton(CROSS, `Xoá ${a.name}`, () => edit("remove", a)));
   return div;
 }
@@ -159,11 +178,21 @@ function render() {
   );
   renderAccounts();
   renderTheme();
+  renderEmpty(label);
+}
+
+// Shown where the page would be: no account yet, or the open account is off.
+function renderEmpty(label) {
+  const off = data.accounts.find((a) => a.id === data.active && !a.on);
   const empty = document.querySelector("#empty");
-  empty.hidden = of(current).length > 0;
-  empty.querySelector("h1").textContent = `Chưa có tài khoản ${label}`;
-  empty.querySelector("button").textContent = `Thêm tài khoản ${label}`;
-  empty.querySelector("button").onclick = addAccount;
+  empty.hidden = of(current).length > 0 && !off;
+  const [title, text, action] = off
+    ? [`${off.name} đang tắt`, "Không tốn RAM và không báo tin. Bật lại không cần đăng nhập", `Bật ${off.name}`]
+    : [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`];
+  empty.querySelector("h1").textContent = title;
+  empty.querySelector("p").textContent = text;
+  empty.querySelector("button").textContent = action;
+  empty.querySelector("button").onclick = off ? () => setOn(off, true) : addAccount;
 }
 
 function renderTheme() {
