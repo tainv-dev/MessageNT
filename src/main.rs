@@ -367,13 +367,30 @@ async fn set_theme(app: AppHandle, theme: Option<Theme>) -> std::result::Result<
 /// `None` ends split view.
 #[tauri::command]
 async fn pin(app: AppHandle, id: Option<String>) -> std::result::Result<(), String> {
-    app.state::<Store>()
-        .update(&app, |data| match &id {
+    let run = || -> Result<()> {
+        app.state::<Store>().update(&app, |data| match &id {
             Some(id) => data.pin(id),
             None => data.split = None,
-        })
-        .and_then(|_| layout(&app))
-        .map_err(|e| e.to_string())
+        })?;
+        layout(&app)?;
+        match id.and_then(|id| app.get_webview(&id)) {
+            Some(webview) => slide_in(&app, &webview),
+            None => Ok(()),
+        }
+    };
+    run().map_err(|e| e.to_string())
+}
+
+/// Moves the page the last few pixels to its place. It keeps its size, so it is not laid out again.
+fn slide_in(app: &AppHandle, webview: &tauri::Webview) -> Result<()> {
+    let window = app.get_window("main").ok_or("no window")?;
+    let end = webview.position()?.to_logical::<f64>(window.scale_factor()?);
+    for step in 0..=10 {
+        let left = 1.0 - f64::from(step) / 10.0;
+        webview.set_position(LogicalPosition::new(end.x + 40.0 * left.powi(3), end.y))?;
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    layout(app) // the window or the divider may have moved meanwhile
 }
 
 /// Called for every step of a drag; only the last step is saved.

@@ -30,7 +30,19 @@ button {
   background: none;
   color: var(--text-2);
   font: inherit;
-  transition: background-color var(--ease), color var(--ease);
+  transition: background-color var(--ease), color var(--ease), box-shadow var(--ease), opacity var(--ease), transform var(--ease);
+}
+button:active { transform: scale(0.94); }
+.tab:has(.name:active) { transform: scale(0.98); }
+.tab .name:active, #window button:active { transform: none; }
+aside, header, .tab, #divider { transition: background-color var(--ease), box-shadow var(--ease), opacity var(--ease), transform var(--ease); }
+/* Things that appear fade in from a little smaller or lower. This runs even when Windows has its
+   animations off: the only user has them off there and asked for them here. */
+.lamp, .empty { transition: opacity var(--ease), transform var(--ease); }
+@starting-style {
+  .tab, .tab .icon, .lamp { opacity: 0; transform: scale(0.8); }
+  #pinned .tab { transform: translateX(24px); }
+  .look, .question, .empty { opacity: 0; transform: translateY(4px); }
 }
 button:hover { background: var(--hover); color: var(--text); }
 button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
@@ -109,6 +121,7 @@ header {
 #pinned { flex: none; display: flex; align-items: center; padding: 0 8px; }
 #pinned .tab > img { width: 16px; height: 16px; margin-left: 8px; border-radius: 0; }
 #pinned .name { display: block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.look, .question { transition: opacity var(--ease), transform var(--ease); }
 .look { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .look > button { flex: none; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--text); }
 .look img { width: 24px; height: 24px; border-radius: 50%; }

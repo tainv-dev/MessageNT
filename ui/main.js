@@ -45,6 +45,51 @@ function icon(src) {
   return img;
 }
 
+const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // --ease in style.css
+const same = (a, b) =>
+  a.nodeName === b.nodeName && ["class", "data-key"].every((k) => a.getAttribute?.(k) === b.getAttribute?.(k));
+
+// Shows `nodes` in `parent` but keeps the elements that are already there, so a running
+// transition and the keyboard focus survive a redraw.
+function fill(parent, nodes) {
+  const old = [...parent.childNodes];
+  const result = nodes.map((node) => {
+    const i = old.findIndex((o) => same(o, node));
+    return i < 0 ? node : patch(old.splice(i, 1)[0], node);
+  });
+  old.forEach((o) => o.remove());
+  result.forEach((node, i) => {
+    if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] ?? null);
+  });
+}
+
+function patch(old, node) {
+  if (old.nodeType === Node.TEXT_NODE) {
+    if (old.data !== node.data) old.data = node.data;
+    return old;
+  }
+  for (const { name } of [...old.attributes]) if (!node.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of node.attributes) {
+    if (old.getAttribute(name) === value) continue;
+    if (name === "style") old.style.cssText = value; // the CSP blocks setAttribute("style")
+    else old.setAttribute(name, value);
+  }
+  old.onclick = node.onclick;
+  old.ondblclick = node.ondblclick;
+  fill(old, [...node.childNodes]);
+  return old;
+}
+
+// Tabs slide to their new place when one beside them grows, appears or goes.
+function glide(row, change) {
+  const before = new Map([...row.children].map((e) => [e, e.getBoundingClientRect().x]));
+  change();
+  for (const e of row.children) {
+    const dx = before.get(e) - e.getBoundingClientRect().x;
+    if (dx) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+  }
+}
+
 function button(content, onclick, className = "") {
   const b = document.createElement("button");
   b.append(...content);
@@ -136,6 +181,7 @@ function tab(a) {
   name.ondblclick = () => edit("look", a);
   const div = document.createElement("div");
   div.className = "tab";
+  div.dataset.key = a.id;
   paint(div, a);
   const pinned = a.id === data.split;
   if (pinned) div.append(icon(services[a.service].icon)); // it can belong to another app than the tabs beside it
@@ -244,7 +290,7 @@ function removeQuestion(a) {
 
 function renderAccounts() {
   const pinned = data.accounts.find((a) => a.id === data.split);
-  document.querySelector("#pinned").replaceChildren(...(pinned ? [tab(pinned)] : []));
+  fill(document.querySelector("#pinned"), pinned ? [tab(pinned)] : []);
   const row = document.querySelector("#accounts");
   const key = editing ? editing.what + editing.account.id : "";
   // New messages redraw the row; they must not reset what the user is typing.
@@ -260,16 +306,16 @@ function renderAccounts() {
     row.querySelector(".rename").select();
     return;
   }
-  row.replaceChildren(
+  glide(row, () => fill(row, [
     ...of(current).filter((a) => a.id !== data.split).map(tab),
     iconButton(PLUS, `Thêm tài khoản ${services[current].label}`, addAccount),
-  );
+  ]));
 }
 
 function render() {
   const { label } = services[current];
-  document.querySelector("#apps").replaceChildren(
-    ...Object.entries(services).map(([key, s]) => {
+  fill(document.querySelector("#apps"),
+    Object.entries(services).map(([key, s]) => {
       const b = button([icon(s.icon), s.label, ...lamp(unread(of(key)))], () => openService(key));
       b.ariaPressed = key === current;
       return b;
