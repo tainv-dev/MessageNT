@@ -10,10 +10,11 @@ use tauri::{AppHandle, Url};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_19, ICoreWebView2_24,
+        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_11, ICoreWebView2_19, ICoreWebView2_24,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     },
-    NotificationReceivedEventHandler,
+    ContextMenuRequestedEventHandler, NotificationReceivedEventHandler,
 };
 use windows::{
     core::{w, Interface, Result, HSTRING, PWSTR},
@@ -57,6 +58,65 @@ pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) -> Result
             } else {
                 COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
             })
+    }
+}
+
+/// The right-click items that make sense in a chat. Back, Refresh, Print, Inspect and the like go.
+const MENU_ITEMS: [&str; 10] = [
+    "undo",
+    "redo",
+    "cut",
+    "copy",
+    "paste",
+    "pasteAndMatchStyle",
+    "selectAll",
+    "copyLinkLocation",
+    "copyImage",
+    "saveImageAs",
+];
+
+/// Trims the browser's right-click menu to `MENU_ITEMS`, or shows none if nothing is left.
+pub fn trim_context_menu(controller: &ICoreWebView2Controller) -> Result<()> {
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        unsafe {
+            let items = args.MenuItems()?;
+            let mut count = 0;
+            items.Count(&mut count)?;
+            // From the last item up: a separator stays only between two kept items.
+            let (mut kept, mut separator) = (0, None);
+            for i in (0..count).rev() {
+                let item = items.GetValueAtIndex(i)?;
+                let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+                item.Kind(&mut kind)?;
+                let mut name = PWSTR::null();
+                item.Name(&mut name)?;
+                let name = take_pwstr(name);
+                if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR {
+                    items.RemoveValueAtIndex(i)?;
+                    if kept > 0 {
+                        separator = Some(item);
+                    }
+                } else if MENU_ITEMS.contains(&name.as_str()) {
+                    if let Some(separator) = separator.take() {
+                        items.InsertValueAtIndex(i + 1, &separator)?;
+                    }
+                    kept += 1;
+                } else {
+                    items.RemoveValueAtIndex(i)?;
+                }
+            }
+            #[cfg(debug_assertions)]
+            eprintln!("[menu] kept {kept} of {count}");
+            args.SetHandled(kept == 0)
+        }
+    }));
+    let mut token = 0;
+    unsafe {
+        controller
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_11>()?
+            .add_ContextMenuRequested(&handler, &mut token)
     }
 }
 

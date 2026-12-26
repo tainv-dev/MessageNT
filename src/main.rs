@@ -162,6 +162,9 @@ fn open_account(window: &Window, account: &Account) -> Result<()> {
     let app = window.app_handle().clone();
     let account = account.clone();
     webview.with_webview(move |w| {
+        if let Err(e) = native::trim_context_menu(&w.controller()) {
+            eprintln!("cannot change the right-click menu: {e}");
+        }
         if let Err(e) = native::hook_notifications(&w.controller(), app, account) {
             eprintln!("notifications unavailable: {e}");
         }
@@ -275,11 +278,14 @@ fn main() {
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(640.0, 480.0)
                 .build()?;
-            window.add_child(
+            let ui = window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize(),
                 LogicalPosition::new(0.0, 0.0),
                 window.inner_size()?,
             )?;
+            ui.with_webview(|w| {
+                let _ = native::trim_context_menu(&w.controller());
+            })?;
             for account in &accounts {
                 open_account(&window, account)?;
             }
