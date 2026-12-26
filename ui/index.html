@@ -6,8 +6,15 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav id="apps" aria-label="Ứng dụng"></nav>
-  <header id="accounts" aria-label="Tài khoản"></header>
+  <nav id="apps" aria-label="Ứng dụng" data-tauri-drag-region></nav>
+  <header data-tauri-drag-region>
+    <div id="accounts" role="group" aria-label="Tài khoản" data-tauri-drag-region></div>
+    <div id="window">
+      <button id="minimize" aria-label="Thu nhỏ"><svg viewBox="0 0 10 10"><path d="M0 5.500h10"/></svg></button>
+      <button id="maximize" aria-label="Phóng to"><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg></button>
+      <button id="close" aria-label="Đóng, app vẫn chạy ngầm"><svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.500.5l-9 9"/></svg></button>
+    </div>
+  </header>
   <main id="empty" hidden>
     <h1></h1>
     <p>Đăng nhập một lần, lần sau mở app là vào thẳng</p>

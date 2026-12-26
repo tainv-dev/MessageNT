@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU32, Ordering},
 };
-use tauri::{AppHandle, Url};
+use tauri::{AppHandle, Manager, Url};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
@@ -152,7 +152,13 @@ pub fn hook_notifications(
             }
         });
         let (app, id) = (app.clone(), account.id.clone());
-        let from = format!("{:?} · {}", account.service, account.name);
+        // Read now, not when the page opened: the account may have been renamed since.
+        let name = {
+            let store = app.state::<crate::Store>();
+            let data = store.data.lock().unwrap();
+            data.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone())
+        };
+        let from = format!("{:?} · {}", account.service, name.unwrap_or_default());
         toast(&title, &body, &from, move || {
             let (app, id) = (app.clone(), id.clone());
             let _ = app.clone().run_on_main_thread(move || {

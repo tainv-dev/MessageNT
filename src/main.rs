@@ -19,7 +19,7 @@ const TOPBAR: f64 = 48.0;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Service {
     Zalo,
@@ -59,6 +59,26 @@ struct Data {
     active: Option<String>,
     #[serde(skip_deserializing)]
     unread: HashMap<String, u32>,
+}
+
+impl Data {
+    /// If the removed account was open, its nearest neighbour in the same app opens.
+    fn remove(&mut self, id: &str) {
+        let Some(i) = self.accounts.iter().position(|a| a.id == id) else {
+            return;
+        };
+        let gone = self.accounts.remove(i);
+        self.unread.remove(id);
+        if self.active.as_deref() == Some(id) {
+            let (before, after) = self.accounts.split_at(i);
+            self.active = before
+                .iter()
+                .rev()
+                .chain(after)
+                .find(|a| a.service == gone.service)
+                .map(|a| a.id.clone());
+        }
+    }
 }
 
 struct Store {
@@ -172,6 +192,13 @@ fn open_account(window: &Window, account: &Account) -> Result<()> {
     Ok(())
 }
 
+/// New pages open on top of the thin strips that resize a window without a title bar.
+/// Attaching the strips again puts them back on top.
+fn raise_resize_edges(window: &Window) -> tauri::Result<()> {
+    window.set_resizable(false)?;
+    window.set_resizable(true)
+}
+
 /// Shows the active account below the top bar and hides the others.
 /// Hidden pages keep running, so they still receive messages.
 fn layout(app: &AppHandle) -> Result<()> {
@@ -241,7 +268,9 @@ async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String
         if app.get_webview(&account.id).is_some() {
             return Err("account already exists".into());
         }
-        open_account(&app.get_window("main").ok_or("no window")?, &account)?;
+        let window = app.get_window("main").ok_or("no window")?;
+        open_account(&window, &account)?;
+        raise_resize_edges(&window)?;
         let id = account.id.clone();
         app.state::<Store>()
             .update(&app, |data| data.accounts.push(account.clone()))?;
@@ -250,12 +279,55 @@ async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String
     run().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn rename(app: AppHandle, id: String, name: String) -> std::result::Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Tên không được để trống".into());
+    }
+    app.state::<Store>()
+        .update(&app, |data| {
+            if let Some(account) = data.accounts.iter_mut().find(|a| a.id == id) {
+                account.name = name.into();
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the account and everything its pages stored on this computer.
+#[tauri::command]
+async fn remove(app: AppHandle, id: String) -> std::result::Result<(), String> {
+    let profile = profile(&id).map_err(|e| e.to_string())?;
+    app.state::<Store>()
+        .update(&app, |data| data.remove(&id))
+        .and_then(|_| layout(&app))
+        .map_err(|e| e.to_string())?;
+    if let Some(webview) = app.get_webview(&id) {
+        webview.close().map_err(|e| e.to_string())?;
+    }
+    // WebView2 lets go of the files a moment after the page closes.
+    let mut result = app.remove_profile(profile).await;
+    for _ in 0..20 {
+        if result.is_ok() {
+            break;
+        }
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(250));
+        let _ = tauri::async_runtime::spawn_blocking(wait).await;
+        result = app.remove_profile(profile).await;
+    }
+    result.map_err(|e| {
+        format!("Đã bỏ tài khoản khỏi danh sách, nhưng dữ liệu đăng nhập vẫn còn trên máy: {e}")
+    })
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_window(app)
         }))
-        .invoke_handler(tauri::generate_handler![state, select, add])
+        .invoke_handler(tauri::generate_handler![
+            state, select, add, rename, remove
+        ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             fs::create_dir_all(&dir)?;
@@ -289,6 +361,8 @@ fn main() {
             for account in &accounts {
                 open_account(&window, account)?;
             }
+            // Only now: the resize strips must be created after the pages, see raise_resize_edges.
+            window.set_decorations(false)?;
             layout(app.handle())?;
 
             let menu = Menu::with_items(
@@ -356,6 +430,32 @@ mod tests {
         assert_eq!(unread("(99+) Messenger"), 99);
         assert_eq!(unread("Zalo Web"), 0);
         assert_eq!(unread("An (work) (2)"), 2);
+    }
+
+    #[test]
+    fn removing_the_open_account_opens_its_neighbour() {
+        let account = |id: &str, service| Account {
+            id: id.into(),
+            service,
+            name: id.into(),
+        };
+        let mut data = Data {
+            accounts: vec![
+                account("z1", Service::Zalo),
+                account("f1", Service::Facebook),
+                account("z2", Service::Zalo),
+                account("z3", Service::Zalo),
+            ],
+            active: Some("z2".into()),
+            ..Default::default()
+        };
+        data.remove("z2");
+        assert_eq!(data.active.as_deref(), Some("z1"));
+        data.remove("z3"); // not open, so nothing else opens
+        assert_eq!(data.active.as_deref(), Some("z1"));
+        data.remove("z1"); // the last Zalo: show the empty page, not Facebook
+        assert_eq!(data.active, None);
+        assert_eq!(data.accounts.len(), 1);
     }
 
     #[test]
