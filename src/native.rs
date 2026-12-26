@@ -12,12 +12,14 @@ use tauri::{AppHandle, Manager, Url};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_24, ICoreWebView2_3, ICoreWebView2_8,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        ICoreWebView2Controller, ICoreWebView2Notification, ICoreWebView2Environment9, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_24, ICoreWebView2_3, ICoreWebView2_8,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     },
-    ContextMenuRequestedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
+    AcceleratorKeyPressedEventHandler, ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
+    ExecuteScriptCompletedHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
     NotificationReceivedEventHandler, TrySuspendCompletedHandler,
 };
 use windows::{
@@ -25,14 +27,20 @@ use windows::{
     Foundation::TypedEventHandler,
     Security::Cryptography::CryptographicBuffer,
     Win32::{
-        Foundation::HWND,
+        Foundation::{ERROR_CANCELLED, HWND},
         Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF},
         System::{
-            Com::IStream,
+            Com::{CoCreateInstance, CoInitializeEx, IStream, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED},
             Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
             SystemInformation::GetLocalTime,
         },
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        UI::{
+            Input::KeyboardAndMouse::{GetKeyState, VK_A, VK_CONTROL, VK_SHIFT},
+            Shell::{
+                FileOpenDialog, IFileOpenDialog, ShellExecuteW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+            },
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
     },
     UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType},
 };
@@ -57,6 +65,30 @@ pub fn register_app_id() -> Result<()> {
 pub fn open_in_browser(url: &Url) {
     let url = HSTRING::from(url.as_str());
     unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
+}
+
+/// Where the files that the pages download go.
+pub fn set_download_folder(controller: &ICoreWebView2Controller, folder: &str) -> Result<()> {
+    unsafe {
+        let profile = controller.CoreWebView2()?.cast::<ICoreWebView2_13>()?.Profile()?;
+        profile.SetDefaultDownloadFolderPath(&HSTRING::from(folder))
+    }
+}
+
+/// Lets the user choose a folder; `None` if they cancel. Blocks, so call it from a thread of its own.
+/// `owner`: the handle of the window that waits for the answer.
+pub fn pick_folder(owner: isize) -> Result<Option<String>> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        dialog.SetTitle(w!("Chọn thư mục tải xuống"))?;
+        match dialog.Show(Some(HWND(owner as _))) {
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            shown => shown?,
+        }
+        Ok(Some(take_pwstr(dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?)))
+    }
 }
 
 pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) -> Result<()> {
@@ -184,6 +216,64 @@ pub fn trim_context_menu(controller: &ICoreWebView2Controller, site: bool) -> Re
             .CoreWebView2()?
             .cast::<ICoreWebView2_11>()?
             .add_ContextMenuRequested(&handler, &mut token)
+    }
+}
+
+/// Puts the marked text of a page into the to-do list: an item in the right-click menu, and Ctrl+Shift+A
+/// because pages like Telegram show a menu of their own. Call it after `trim_context_menu`, which would remove the item.
+pub fn hook_tasks(controller: &ICoreWebView2Controller, app: AppHandle) -> Result<()> {
+    let marked = Rc::new(RefCell::new(String::new()));
+    let mut token = 0;
+    unsafe {
+        let webview = controller.CoreWebView2()?;
+        let environment: ICoreWebView2Environment9 = webview.cast::<ICoreWebView2_2>()?.Environment()?.cast()?;
+        let label = w!("Thêm vào việc cần làm");
+        let item = environment.CreateContextMenuItem(label, None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+        let (text, handle) = (marked.clone(), app.clone());
+        let selected = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            crate::add_task(&handle, &text.borrow());
+            Ok(())
+        }));
+        item.add_CustomItemSelected(&selected, &mut token)?;
+        let menu = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let target = args.ContextMenuTarget()?;
+            let mut any = BOOL::default();
+            target.HasSelection(&mut any)?;
+            if any.as_bool() {
+                let mut text = PWSTR::null();
+                target.SelectionText(&mut text)?;
+                marked.replace(take_pwstr(text));
+                let items = args.MenuItems()?;
+                let mut count = 0;
+                items.Count(&mut count)?;
+                items.InsertValueAtIndex(count, &item)?;
+            }
+            Ok(())
+        }));
+        webview.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(&menu, &mut token)?;
+
+        let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |controller, args| {
+            let (Some(controller), Some(args)) = (controller, args) else { return Ok(()) };
+            let (mut kind, mut key) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            let down = |key| GetKeyState(key) < 0;
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || key != u32::from(VK_A.0)
+                || !down(VK_CONTROL.0.into()) || !down(VK_SHIFT.0.into())
+            {
+                return Ok(());
+            }
+            args.SetHandled(true)?;
+            let app = app.clone();
+            let read = ExecuteScriptCompletedHandler::create(Box::new(move |result, json| {
+                result?;
+                crate::add_task(&app, &serde_json::from_str::<String>(&json).unwrap_or_default());
+                Ok(())
+            }));
+            controller.CoreWebView2()?.ExecuteScript(w!("getSelection().toString()"), &read)
+        }));
+        controller.add_AcceleratorKeyPressed(&keys, &mut token)
     }
 }
 

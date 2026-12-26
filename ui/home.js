@@ -195,6 +195,7 @@ function saveTasks(tasks) {
 function renderTasks() {
   const { tasks } = data;
   const left = tasks.filter((t) => !t.done).length;
+  $("#hint").hidden = !!tasks.length;
   $("#left-to-do").textContent = !tasks.length ? "" : left ? `Còn ${left}` : "Xong hết";
   if (changing && !tasks.some((t) => t.id === changing)) editTask(null);
   fill($("#tasks ul"), tasks.map((task) => {

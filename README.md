@@ -11,6 +11,7 @@ Zalo, Telegram, Facebook và các trang web hay dùng, gom vào một cửa sổ
 - Dùng nhiều tài khoản cùng lúc trên một ứng dụng, mỗi tài khoản đăng nhập riêng.
 - Thêm được trang web bất kỳ, ví dụ trello.com.
 - Chia đôi cửa sổ để xem hai trang cạnh nhau.
+- File tải xuống nằm trong thư mục `Downloads\MessageNT`, đổi được sang thư mục khác.
 
 **Thông báo**
 - Báo tin mới qua thông báo của Windows và đếm tin chưa đọc ở cột trái.
@@ -24,6 +25,7 @@ Zalo, Telegram, Facebook và các trang web hay dùng, gom vào một cửa sổ
 
 **Trang chủ**
 - Đồng hồ, thời tiết, lịch dương và lịch âm Việt Nam.
+- Bôi đen chữ trong tin nhắn rồi bấm `Ctrl+Shift+A` để thêm vào việc cần làm.
 - Việc cần làm có nhắc giờ, nhắc được theo ngày âm hằng tháng hoặc hằng năm.
 - Mười bộ hình nền, mỗi bộ có ảnh riêng cho nền sáng và nền tối.
 

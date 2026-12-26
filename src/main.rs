@@ -4,7 +4,7 @@ mod native;
 mod usage;
 
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::{Duration, SystemTime, UNIX_EPOCH}};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -30,8 +30,9 @@ const HOLE_RADIUS: f64 = 20.0;
 const TICK: Duration = Duration::from_secs(if cfg!(debug_assertions) { 2 } else { 60 });
 /// Ticks out of sight after which a website is paused.
 const SLEEP_AFTER: u32 = 15;
-/// Ticks out of sight after which a page gives memory back. Not at once: going to and fro between pages stays fast.
-const LOW_AFTER: u32 = 2;
+/// Ticks out of sight after which a page gives memory back. Late: Windows then takes nearly all of it, and the page
+/// is slow when it is opened again.
+const LOW_AFTER: u32 = 30;
 /// The old chat page stays on the screen this long, until the new one is drawn. Else the empty window flashes in between.
 /// shortcut: a fixed time, wait for the page itself if a slow PC still flashes.
 const SETTLE: Duration = Duration::from_millis(40);
@@ -211,6 +212,9 @@ struct Data {
     tasks: Vec<Task>,
     #[serde(default)]
     quiet: Option<Quiet>,
+    /// The folder for downloads. Only missing before the first start and if Windows has no Downloads folder.
+    #[serde(default)]
+    downloads: Option<String>,
     #[serde(skip_deserializing)]
     unread: HashMap<String, u32>,
     /// The chat pages would cover this, so they are hidden meanwhile.
@@ -409,10 +413,17 @@ fn open_account(window: &Window, account: &Account) -> Result<()> {
         LogicalSize::new(1000.0, 700.0),
     )?;
     let app = window.app_handle().clone();
+    let downloads = app.state::<Store>().data.lock().unwrap().downloads.clone();
     let account = account.clone();
     webview.with_webview(move |w| {
         if let Err(e) = native::trim_context_menu(&w.controller(), service == Service::Web) {
             eprintln!("cannot change the right-click menu: {e}");
+        }
+        if let Err(e) = native::hook_tasks(&w.controller(), app.clone()) {
+            eprintln!("cannot add messages to the to-do list: {e}");
+        }
+        if let Some(Err(e)) = downloads.map(|folder| native::set_download_folder(&w.controller(), &folder)) {
+            eprintln!("cannot change the download folder: {e}");
         }
         if service == Service::Web {
             if let Err(e) = native::watch_icon(&w.controller(), app.clone(), account.clone()) {
@@ -575,6 +586,23 @@ fn arrange(app: &AppHandle, hide: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+enum Rest {
+    /// Stops the page, so it gets no messages.
+    Pause,
+    LessMemory,
+}
+
+/// What to do with a page that was out of sight for so many ticks.
+fn rest(sleeps: bool, ticks: u32) -> Option<Rest> {
+    if sleeps && ticks >= SLEEP_AFTER {
+        Some(Rest::Pause)
+    } else {
+        // Only once: a chat needs some of it back to receive messages.
+        (ticks == LOW_AFTER).then_some(Rest::LessMemory)
+    }
+}
+
 /// Starts and ends the quiet hours. Pauses websites nobody has looked at for a while. They wake up by themselves when they are shown,
 /// with everything still in place, even half-written text.
 fn keep_time(app: AppHandle) {
@@ -591,18 +619,16 @@ fn keep_time(app: AppHandle) {
         let chats = data.page.is_none() && window.is_visible().unwrap_or(true);
         for account in &data.accounts {
             let id = Some(&account.id);
-            // A page nobody has looked at yet gives its memory back at the first tick.
-            let ticks = unseen.entry(account.id.clone()).or_insert(LOW_AFTER - 1);
+            let ticks = unseen.entry(account.id.clone()).or_default();
             *ticks = if chats && (data.active.as_ref() == id || data.split.as_ref() == id) { 0 } else { *ticks + 1 };
-            let pause = account.sleeps && *ticks >= SLEEP_AFTER;
-            let low = *ticks >= LOW_AFTER && !pause;
-            if let (true, Some(webview)) = (low || pause, app.get_webview(&account.id)) {
+            if let (Some(rest), Some(webview)) = (rest(account.sleeps, *ticks), app.get_webview(&account.id)) {
                 let _ = webview.with_webview(move |w| {
-                    if low {
-                        let _ = native::set_low_memory(&w.controller(), true);
-                    }
-                    if let (true, Err(e)) = (pause, native::pause(&w.controller())) {
-                        eprintln!("cannot pause the page: {e}");
+                    let done = match rest {
+                        Rest::Pause => native::pause(&w.controller()),
+                        Rest::LessMemory => native::set_low_memory(&w.controller(), true),
+                    };
+                    if let Err(e) = done {
+                        eprintln!("cannot let the page rest: {e}");
                     }
                 });
             }
@@ -718,6 +744,31 @@ async fn set_quiet(app: AppHandle, quiet: Option<Quiet>) -> std::result::Result<
         .map_err(|e| e.to_string())
 }
 
+/// Asks for the folder that downloads go to.
+#[tauri::command]
+async fn pick_downloads(app: AppHandle) -> std::result::Result<(), String> {
+    let run = || -> Result<()> {
+        let owner = app.get_window("main").ok_or("no window")?.hwnd()?.0 as isize;
+        let picked = std::thread::spawn(move || native::pick_folder(owner)).join();
+        let Some(folder) = picked.map_err(|_| "the folder dialog crashed")?? else {
+            return Ok(());
+        };
+        let store = app.state::<Store>();
+        store.update(&app, |data| data.downloads = Some(folder.clone()))?;
+        let accounts = store.data.lock().unwrap().accounts.clone();
+        for webview in accounts.iter().filter_map(|a| app.get_webview(&a.id)) {
+            let folder = folder.clone();
+            webview.with_webview(move |w| {
+                if let Err(e) = native::set_download_folder(&w.controller(), &folder) {
+                    eprintln!("cannot change the download folder: {e}");
+                }
+            })?;
+        }
+        Ok(())
+    };
+    run().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn set_flags(app: AppHandle, id: String, mute: bool, sleeps: bool) -> std::result::Result<(), String> {
     app.state::<Store>()
@@ -754,14 +805,45 @@ fn open_news(app: AppHandle, id: String, key: u32) {
 /// Shows a reminder of the to-do list. A click on it opens the home page.
 #[tauri::command]
 fn remind(app: AppHandle, text: String, when: String) -> std::result::Result<(), String> {
-    let clicked = move || {
-        let inner = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let _ = inner.state::<Store>().update(&inner, |data| data.page = Some(Page::Home));
-            show_window(&inner);
-        });
+    native::toast(&text, &when, "Việc cần làm", true, move || open_home(&app)).map_err(|e| e.to_string())
+}
+
+fn open_home(app: &AppHandle) {
+    let inner = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = inner.state::<Store>().update(&inner, |data| data.page = Some(Page::Home));
+        show_window(&inner);
+    });
+}
+
+/// Text marked in a page, as one line. The whole file is written on every change, so a long text is cut.
+fn task_text(marked: &str) -> Option<String> {
+    let line = marked.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().take(500).collect();
+    let end = if short.len() < line.len() { "…" } else { "" };
+    (!line.is_empty()).then(|| short + end)
+}
+
+/// Adds text marked in a page to the to-do list and says so: the list itself is not on the screen.
+fn add_task(app: &AppHandle, marked: &str) {
+    let (title, body) = match task_text(marked) {
+        None => ("Chưa bôi đen chữ nào".into(), "Bôi đen tin nhắn trước, rồi bấm lại Ctrl+Shift+A"),
+        Some(text) => {
+            let id = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos()).to_string();
+            let task = Task { id, text: text.clone(), done: false, at: None, lunar: None, rung: false };
+            match app.state::<Store>().update(app, |data| data.tasks.insert(0, task)) {
+                Ok(()) => (text, "Đã thêm. Bấm vào đây để đặt giờ nhắc"),
+                Err(e) => {
+                    eprintln!("cannot save the to-do list: {e}");
+                    (text, "Chưa lưu được xuống ổ đĩa")
+                }
+            }
+        }
     };
-    native::toast(&text, &when, "Việc cần làm", true, clicked).map_err(|e| e.to_string())
+    let handle = app.clone();
+    if let Err(e) = native::toast(&title, body, "Việc cần làm", false, move || open_home(&handle)) {
+        eprintln!("cannot show a notification: {e}");
+    }
 }
 
 #[tauri::command]
@@ -929,7 +1011,7 @@ fn main() {
         }))
         .invoke_handler(tauri::generate_handler![
             state, select, add, customize, move_account, remove, set_on, set_theme, set_scene, set_slim, pin,
-            set_ratio, show_page, set_tasks, set_city, set_hole, set_quiet, set_flags,
+            set_ratio, show_page, set_tasks, set_city, set_hole, set_quiet, set_flags, pick_downloads,
             news, clear_news, open_news, remind
         ])
         .setup(|app| {
@@ -942,6 +1024,10 @@ fn main() {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
                 Err(e) => return Err(e.into()),
             };
+            // WebView2 creates the folder with the first download.
+            if let (None, Ok(folder)) = (&data.downloads, app.path().download_dir()) {
+                data.downloads = Some(folder.join("MessageNT").to_string_lossy().into());
+            }
             let accounts = data.accounts.clone();
             app.handle().set_theme(Some(*data.theme.get_or_insert(Theme::Light)));
             app.manage(Store {
@@ -1184,6 +1270,21 @@ mod tests {
         assert_eq!(go("https://accounts.google.com/login", true), Popup::InApp);
         assert_eq!(go("https://accounts.google.com/login", false), Popup::Browser);
         assert_eq!(go("file:///C:/Windows/System32/calc.exe", true), Popup::Block);
+    }
+
+    #[test]
+    fn only_pages_that_may_sleep_are_paused() {
+        assert!((0..10_000).all(|ticks| rest(false, ticks) != Some(Rest::Pause)));
+        assert_eq!((0..10_000).filter(|&ticks| rest(false, ticks).is_some()).count(), 1);
+        assert_eq!((rest(true, SLEEP_AFTER - 1), rest(true, SLEEP_AFTER)), (None, Some(Rest::Pause)));
+    }
+
+    #[test]
+    fn marked_text_becomes_one_short_line() {
+        assert_eq!(task_text(" Mai 9h\n họp\u{a0}nhé ").as_deref(), Some("Mai 9h họp nhé"));
+        assert_eq!(task_text(" \n "), None);
+        assert_eq!(task_text(&"ệ".repeat(500)).unwrap().chars().count(), 500);
+        assert!(task_text(&"ệ".repeat(501)).unwrap().ends_with("ệ…"));
     }
 
     #[test]

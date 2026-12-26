@@ -294,6 +294,10 @@ dialog .close { position: absolute; top: 20px; right: 20px; }
 .quiet .times { display: flex; align-items: center; gap: 8px; }
 .quiet .field { width: auto; }
 .quiet .switch { top: calc(50% - 15px); }
+.folder { padding-right: 20px; flex-wrap: nowrap; }
+.folder p { min-width: 0; overflow-wrap: anywhere; }
+.folder button { flex: none; height: 36px; padding: 0 16px; border-radius: 10px; background: light-dark(#4c5b7824, #ffffff1f); color: var(--text); font-weight: 500; }
+.folder button:hover { background: light-dark(#4c5b7838, #ffffff33); }
 .rename { height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--field); color: var(--text); font: inherit; font-weight: 600; outline: 2px solid transparent; outline-offset: -2px; }
 .rename:focus { outline-color: var(--accent); }
 .choices { display: flex; justify-content: space-between; align-items: center; }
@@ -403,7 +407,7 @@ dialog .close { position: absolute; top: 20px; right: 20px; }
 #tasks li small.rung { color: var(--text-2); }
 
 #seen { height: 32px; margin: -4px -8px -4px 0; padding: 0 8px; border-radius: 9px; font-size: 13px; }
-#hush, #nothing { width: 100%; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+#hush, #nothing, #hint { width: 100%; margin-top: 12px; font-size: 13px; color: var(--text-2); }
 #hush { margin-top: 4px; }
 #news ul { width: calc(100% + 16px); margin: 8px -8px -8px; padding: 0; list-style: none; }
 .entry { width: 100%; padding: 8px; display: flex; gap: 14px; border-radius: 12px; text-align: left; color: var(--text); }

@@ -482,6 +482,12 @@ function newCard() {
   return element("li", "new", start);
 }
 
+function downloadCard() {
+  const text = element("p", "", element("b", "", "Thư mục tải xuống"), data.downloads || "Đang dùng thư mục Downloads của Windows");
+  const b = button(["Đổi thư mục"], () => invoke("pick_downloads").catch((e) => alert(e)));
+  return element("section", "quiet folder glass", text, b);
+}
+
 // While it is open, redraws get an empty stand-in: moving the real one would take the focus away.
 function editCard() {
   const { what, account } = editing;
@@ -509,6 +515,7 @@ function renderPage() {
     element("div", "intro", element("div", "", element("h1", "", "Tài khoản và trang web"), intro), icon("icons/bubbles.svg")),
     sceneCard(),
     quietCard(),
+    downloadCard(),
     element("ul", "", ...cards, newCard()),
   ]);
 }
