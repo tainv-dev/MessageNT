@@ -38,10 +38,10 @@ let adding = false;
 let choosing = false; // on the accounts page: picking the app for a new account
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
+let held = null; // the account being dragged in the left column
 let editing = null; // on the accounts page: { what: "look" | "remove", account, el }
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
-const sorted = () => Object.keys(services).flatMap(of); // as shown in the left column
 
 function icon(src) {
   const img = document.createElement("img");
@@ -189,7 +189,7 @@ function accountButton(a) {
   b.classList.toggle("open-left", !!left);
   b.classList.toggle("open-right", !!right);
   b.classList.toggle("off", !a.on);
-  b.title = `${a.name}${right ? ", đang mở bên phải" : ""}. Bấm đúp để đổi tên, màu và ảnh`;
+  b.title = `${a.name}${right ? ", đang mở bên phải" : ""}. Bấm đúp để đổi tên, màu và ảnh, kéo để đổi chỗ`;
   b.ondblclick = () => { edit("look", a); manage(true); };
   return b;
 }
@@ -293,12 +293,13 @@ function removeQuestion(a) {
 }
 
 function renderAccounts() {
-  const list = sorted();
+  if (held?.moving) return; // a redraw would take the row out of the user's hand
+  const list = data.accounts;
   fill(document.querySelector("#accounts"), list.map(accountButton));
   const at = data.managing ? -1 : list.findIndex((a) => a.id === data.active);
   const thumb = document.querySelector("#thumb");
   thumb.style.opacity = at < 0 ? 0 : 1;
-  if (at >= 0) thumb.style.transform = `translateY(${at * 62}px)`; // a row and the gap below it
+  if (at >= 0) thumb.style.transform = `translateY(${at * STEP}px)`;
   fill(document.querySelector("#side"), sideButton());
 }
 
@@ -362,7 +363,7 @@ function renderPage() {
   document.querySelector("main").hidden = data.managing;
   if (!data.managing) return;
   const intro = element("p", "", "Tắt tài khoản chưa cần để nhẹ máy, lúc tắt sẽ không báo tin. Bật lại là dùng tiếp, không phải đăng nhập.");
-  const cards = sorted().map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
+  const cards = data.accounts.map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
   fill(page, [
     element("div", "intro", element("div", "", element("h1", "", "Tài khoản"), intro), icon("icons/bubbles.svg")),
     element("ul", "", ...cards, newCard()),
@@ -443,6 +444,80 @@ async function showMaximized() {
   b.ariaLabel = max ? "Thu về cỡ cũ" : "Phóng to";
   b.querySelector("path").setAttribute("d", max ? "M.5 2.500h7v7h-7zM2.500 2.500v-2h7v7h-2" : "M.5.5h9v9h-9z");
 }
+
+const STEP = 62; // a row of the left column and the gap below it
+const rows = document.querySelector("#accounts");
+
+function moveAccount(from, to) {
+  const [account] = data.accounts.splice(from, 1);
+  data.accounts.splice(to, 0, account);
+  render();
+  return invoke("move_account", { id: account.id, place: to }).catch((e) => alert(e));
+}
+
+rows.onpointerdown = (e) => {
+  const row = e.target.closest(".row");
+  if (!row || e.button) return;
+  const from = [...rows.children].indexOf(row);
+  row.setPointerCapture(e.pointerId); // now, or a quick jerk leaves the row before the first move
+  held = { row, from, to: from, y: e.clientY + rows.parentElement.scrollTop, by: 0, moving: false };
+};
+rows.onpointermove = (e) => {
+  if (!held) return;
+  const by = e.clientY + rows.parentElement.scrollTop - held.y;
+  if (!held.moving) {
+    if (Math.abs(by) < 6) return; // still a click
+    held.moving = true;
+    held.row.classList.add("held");
+  }
+  const { from } = held;
+  const all = [...rows.children];
+  held.by = Math.min((all.length - 1 - from) * STEP, Math.max(-from * STEP, by));
+  const to = held.to = from + Math.round(held.by / STEP);
+  const shift = (i) => i === from ? held.by : i > from && i <= to ? -STEP : i < from && i >= to ? STEP : 0;
+  all.forEach((r, i) => { r.style.transform = `translateY(${shift(i)}px)`; });
+  const open = all.findIndex((r) => r.classList.contains("open-left"));
+  const thumb = document.querySelector("#thumb");
+  thumb.style.transition = open === from ? "none" : "";
+  if (open >= 0) thumb.style.transform = `translateY(${open * STEP + shift(open)}px)`;
+  // A long list scrolls slowly while the row is held at its edge.
+  const edge = rows.parentElement.getBoundingClientRect();
+  if (e.clientY > edge.bottom - 24) rows.parentElement.scrollTop += 6;
+  if (e.clientY < edge.top + 24) rows.parentElement.scrollTop -= 6;
+};
+rows.onpointerup = rows.onpointercancel = rows.onlostpointercapture = (e) => {
+  const drop = held;
+  held = null;
+  if (!drop?.moving) return;
+  const { row, from, to, by } = drop;
+  const thumb = document.querySelector("#thumb");
+  // The rows already stand where they belong: change the order without moving them again.
+  rows.parentElement.classList.add("still");
+  thumb.style.transition = "";
+  for (const r of rows.children) r.style.transform = "";
+  row.classList.remove("held");
+  const place = e.type === "pointercancel" ? from : to;
+  if (place !== from) moveAccount(from, place);
+  else render();
+  rows.offsetWidth; // applies the new order before the transitions come back
+  rows.parentElement.classList.remove("still");
+  const settle = by - (place - from) * STEP;
+  row.animate([{ transform: `translateY(${settle}px)` }, { transform: "none" }], { duration: 200, easing: "ease-out" });
+  // The browser sends a click right after the drop. It must not open the account.
+  const stop = (c) => c.stopPropagation();
+  rows.addEventListener("click", stop, { capture: true, once: true });
+  setTimeout(() => rows.removeEventListener("click", stop, { capture: true }));
+};
+rows.onkeydown = async (e) => {
+  const step = e.altKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  const row = e.target.closest(".row");
+  if (!step || !row) return;
+  e.preventDefault();
+  const from = [...rows.children].indexOf(row);
+  if (!data.accounts[from + step]) return;
+  moveAccount(from, from + step);
+  row.focus(); // moving an element takes its focus away
+};
 
 const divider = document.querySelector("#divider");
 let wanted = null; // newest position not sent yet

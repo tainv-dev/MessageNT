@@ -126,6 +126,13 @@ impl Data {
         self.slim = true; // two pages need the room
     }
 
+    fn move_to(&mut self, id: &str, place: usize) {
+        if let Some(i) = self.accounts.iter().position(|a| a.id == id) {
+            let account = self.accounts.remove(i);
+            self.accounts.insert(place.min(self.accounts.len()), account);
+        }
+    }
+
     /// If the removed account was open, its nearest neighbour in the same app opens.
     fn remove(&mut self, id: &str) {
         let Some(i) = self.accounts.iter().position(|a| a.id == id) else {
@@ -491,6 +498,13 @@ async fn set_on(app: AppHandle, id: String, on: bool) -> std::result::Result<(),
 }
 
 #[tauri::command]
+async fn move_account(app: AppHandle, id: String, place: usize) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.move_to(&id, place))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn customize(
     app: AppHandle,
     id: String,
@@ -549,7 +563,7 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, customize, remove, set_on, set_theme, set_slim, pin,
+            state, select, add, customize, move_account, remove, set_on, set_theme, set_slim, pin,
             set_ratio, manage
         ])
         .setup(|app| {
@@ -724,6 +738,22 @@ mod tests {
         data.remove("z1"); // the last Zalo: show the empty page, not Facebook
         assert_eq!(data.active, None);
         assert_eq!(data.accounts.len(), 1);
+    }
+
+    #[test]
+    fn accounts_move_to_the_place_where_they_are_dropped() {
+        let mut data = Data {
+            accounts: ["a", "b", "c"].map(|id| account(id, Service::Zalo)).into(),
+            ..Default::default()
+        };
+        let mut go = |id, place| {
+            data.move_to(id, place);
+            data.accounts.iter().map(|a| a.id.as_str()).collect::<String>()
+        };
+        assert_eq!(go("a", 2), "bca");
+        assert_eq!(go("a", 0), "abc");
+        assert_eq!(go("b", 9), "acb");
+        assert_eq!(go("gone", 0), "acb");
     }
 
     #[test]
