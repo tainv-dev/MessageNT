@@ -7,17 +7,23 @@ const services = {
   telegram: { label: "Telegram", icon: "icons/telegram.svg" },
   facebook: { label: "Facebook", icon: "icons/facebook.png" },
 };
-// lucide (ISC)
+// Line icons after lucide (ISC).
 const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg>';
-const TRASH = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
-const USER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
-const PENCIL = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.17 6.83a2.82 2.82 0 0 0-4-4L4 16l-2 6 6-2zM15 5l4 4"/></svg>';
-// In the order the button steps through them. Icons: lucide (ISC).
-const themes = [
-  { value: null, label: "Theo Windows", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
-  { value: "light", label: "Nền sáng", hint: "Giao diện sáng", icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>' },
-  { value: "dark", label: "Nền tối", hint: "Giao diện tối", icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
-];
+const line = (paths) => `<svg class="line" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+const PLUS = line('<path d="M12 5v14M5 12h14"/>');
+const MORE = line('<path d="M5 12v.01M12 12v.01M19 12v.01" stroke-width="2.6"/>');
+const PHOTO = line('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 9"/>');
+// Ready-made pictures. An account without a picture shows the first one.
+const glyphs = {
+  user: ["Người", '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'],
+  home: ["Nhà", '<path d="M3 11.500l9-8 9 8M6 9.500V21h12V9.500M10 21v-6h4v6"/>'],
+  work: ["Công việc", '<rect x="2.500" y="7" width="19" height="13" rx="2.500"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M2.500 12.500h19"/>'],
+  shop: ["Cửa hàng", '<path d="M4 8h16l-1.200 13H5.200zM8.500 8V6.500a3.500 3.500 0 0 1 7 0V8"/>'],
+  team: ["Nhóm", '<path d="M12 3l9 4.500-9 4.500-9-4.500zM3 12l9 4.500 9-4.500M3 16.500L12 21l9-4.500"/>'],
+  heart: ["Trái tim", '<path d="M12 20.500S3 15.200 3 9a4.800 4.800 0 0 1 9-2.300A4.800 4.800 0 0 1 21 9c0 6.200-9 11.500-9 11.500z"/>'],
+};
+const SUN = line('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>');
+const MOON = line('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>');
 const colors = {
   blue: ["Xanh dương", "#5fb0ff", "#2459ee"],
   green: ["Xanh lá", "#6ad391", "#178a4c"],
@@ -29,6 +35,7 @@ const colors = {
 };
 let data = { accounts: [], active: null, split: null, unread: {} };
 let adding = false;
+let choosing = false; // on the accounts page: picking the app for a new account
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
 let editing = null; // on the accounts page: { what: "look" | "remove", account, el }
@@ -75,6 +82,7 @@ function patch(old, node) {
   }
   old.onclick = node.onclick;
   old.ondblclick = node.ondblclick;
+  old.onkeydown = node.onkeydown;
   fill(old, [...node.childNodes]);
   return old;
 }
@@ -109,7 +117,12 @@ function paint(el, color) {
   el.style.setProperty("--from", colors[color][1]);
   el.style.setProperty("--to", colors[color][2]);
 }
-const picture = (a) => (a.avatar ? [icon(a.avatar)] : []);
+function picture(a) {
+  if (a.avatar?.startsWith("data:")) return icon(a.avatar);
+  const box = document.createElement("template");
+  box.innerHTML = line((glyphs[a.avatar] ?? glyphs.user)[1]);
+  return box.content.firstChild;
+}
 
 function addAccount(service) {
   if (adding) return; // a double click must not add two accounts
@@ -162,9 +175,7 @@ function sideButton() {
 
 // The account's picture with the app's icon in the corner.
 function tile(a) {
-  const pic = element("span", "pic", ...picture(a));
-  if (!a.avatar) pic.innerHTML = USER;
-  const t = element("span", "tile", pic, icon(services[a.service].icon));
+  const t = element("span", "tile", element("span", "pic", picture(a)), icon(services[a.service].icon));
   paint(t, colorOf(a));
   return t;
 }
@@ -215,8 +226,12 @@ function lookEditor(a) {
     }
     file.value = ""; // so the same file can be picked again
   };
-  const choose = button([], () => file.click());
-  choose.ariaLabel = choose.title = "Chọn ảnh đại diện";
+  const photo = iconButton(PHOTO, "Chọn ảnh từ máy", () => file.click());
+  const pictures = Object.entries(glyphs).map(([key, [label, paths]]) => {
+    const b = iconButton(line(paths), label, () => save({ avatar: key }));
+    b.dataset.glyph = key;
+    return b;
+  });
 
   const name = document.createElement("input");
   name.className = "rename";
@@ -236,13 +251,16 @@ function lookEditor(a) {
     paint(b, key);
     return b;
   });
-  const clear = button(["Bỏ ảnh"], () => save({ avatar: null }));
-  const done = button(["Xong"], () => { saveName(); edit(null); }, "done");
+  const remove = button(["Xoá tài khoản"], () => edit("remove", a), "danger");
+  const done = button(["Xong"], () => { saveName(); edit(null); }, "primary");
 
   function draw() {
-    choose.replaceChildren(...(look.avatar ? picture(look) : ["Chọn ảnh"]));
     for (const b of swatches) b.ariaPressed = b.dataset.color === look.color;
-    clear.hidden = !look.avatar;
+    const photographed = !!look.avatar?.startsWith("data:");
+    for (const b of pictures) b.ariaPressed = !photographed && b.dataset.glyph === (look.avatar ?? "user");
+    photo.ariaPressed = photographed;
+    if (photographed) photo.replaceChildren(picture(look));
+    else photo.innerHTML = PHOTO;
   }
   draw();
 
@@ -254,24 +272,23 @@ function lookEditor(a) {
     if (e.key === "Escape") name.value = look.name;
     if (e.key === "Escape" || (e.key === "Enter" && e.target === name)) done.click();
   };
-  div.append(name, ...swatches, choose, file, clear, done);
+  div.append(name, element("div", "choices", ...swatches), element("div", "choices", ...pictures, photo, file), element("div", "buttons", remove, done));
   return div;
 }
 
 function removeQuestion(a) {
-  const text = document.createElement("span");
-  text.textContent = `Xoá ${a.name}? Dữ liệu đăng nhập trên máy này sẽ mất`;
+  const text = element("p", "", element("b", "", `Xoá ${a.name}?`), "Dữ liệu đăng nhập trên máy này sẽ mất");
   const cancel = button(["Huỷ"], () => edit(null), "cancel");
   const remove = button(["Xoá"], () => {
     edit(null);
     invoke("remove", { id: a.id }).catch((e) => alert(e));
-  }, "danger");
+  }, "primary");
   const div = document.createElement("div");
   div.className = "question";
   div.role = "alertdialog";
-  div.ariaLabel = text.textContent;
+  div.ariaLabel = `Xoá ${a.name}`;
   div.onkeydown = (e) => e.key === "Escape" && edit(null);
-  div.append(text, cancel, remove);
+  div.append(text, element("div", "buttons", cancel, remove));
   return div;
 }
 
@@ -292,30 +309,49 @@ function element(tag, className, ...content) {
   return e;
 }
 
-function accountRow(a) {
-  const state = element("small", "", a.on ? "Đang bật" : "Đang tắt");
-  const open = button([tile(a), element("span", "who", a.name, state), ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "open");
+function accountCard(a) {
+  const count = data.unread[a.id];
+  const state = !a.on ? "đang tắt" : count ? `${count} tin chưa đọc` : "đang bật";
+  const open = button([tile(a), element("b", "", a.name), element("small", "", `${services[a.service].label}, ${state}`)], () => invoke("select", { id: a.id }), "open");
   open.title = `Mở ${a.name}`;
-  const row = element("li", "account", open,
-    iconButton(PENCIL, `Đổi tên, màu và ảnh của ${a.name}`, () => edit("look", a)),
-    iconButton(TRASH, `Xoá ${a.name}`, () => edit("remove", a)),
-    powerSwitch(a));
-  row.dataset.key = a.id;
-  return row;
+  const card = element("li", "card", open, powerSwitch(a), iconButton(MORE, `Đổi tên, màu, ảnh hoặc xoá ${a.name}`, () => edit("look", a)));
+  card.dataset.key = a.id;
+  card.classList.toggle("off", !a.on);
+  return card;
+}
+
+function choose(open) {
+  choosing = open;
+  render();
+  document.querySelector(open ? ".pick button" : ".new button")?.focus();
+}
+
+function newCard() {
+  const first = !data.accounts.length;
+  if (!choosing && !first) {
+    const start = button(["Thêm tài khoản"], () => choose(true));
+    start.insertAdjacentHTML("afterbegin", PLUS);
+    return element("li", "new", start);
+  }
+  const apps = Object.entries(services).map(([key, s]) => button([icon(s.icon), s.label], () => addAccount(key)));
+  const card = element("li", "pick", element("p", "", "Thêm tài khoản của app nào?"), element("div", "", ...apps));
+  if (!first) card.append(button(["Huỷ"], () => choose(false)));
+  card.onkeydown = (e) => e.key === "Escape" && !first && choose(false);
+  return card;
 }
 
 // While it is open, redraws get an empty stand-in: moving the real one would take the focus away.
-function editRow() {
+function editCard() {
   const { what, account } = editing;
   const key = what + account.id;
   if (!editing.el) {
-    editing.el = element("li", "editor", what === "look" ? lookEditor(account) : removeQuestion(account));
+    editing.el = element("li", "card editor", what === "look" ? lookEditor(account) : removeQuestion(account));
     editing.el.dataset.key = key;
     const field = editing.el.querySelector(".rename, .cancel");
     requestAnimationFrame(() => { field.focus(); field.select?.(); });
     return editing.el;
   }
-  const standIn = element("li", "editor");
+  const standIn = element("li", "card editor");
   standIn.dataset.key = key;
   return standIn;
 }
@@ -325,18 +361,11 @@ function renderPage() {
   page.hidden = !data.managing;
   document.querySelector("main").hidden = data.managing;
   if (!data.managing) return;
-  const on = data.accounts.filter((a) => a.on).length;
+  const intro = element("p", "", "Tắt tài khoản chưa cần để nhẹ máy, lúc tắt sẽ không báo tin. Bật lại là dùng tiếp, không phải đăng nhập.");
+  const cards = sorted().map((a) => (editing?.account.id === a.id ? editCard() : accountCard(a)));
   fill(page, [
-    element("h1", "", "Tài khoản"),
-    element("p", "", `${on} đang bật, ${data.accounts.length - on} đang tắt. Tài khoản tắt không tốn RAM và không báo tin`),
-    ...Object.entries(services).map(([key, s]) => {
-      const rows = of(key).map((a) => (editing?.account.id === a.id ? editRow() : accountRow(a)));
-      const group = element("section", "group",
-        element("h2", "", icon(s.icon), s.label, button(["Thêm tài khoản"], () => addAccount(key))),
-        rows.length ? element("ul", "", ...rows) : element("p", "", "Chưa có tài khoản"));
-      group.dataset.key = key;
-      return group;
-    }),
+    element("div", "intro", element("div", "", element("h1", "", "Tài khoản"), intro), icon("icons/bubbles.svg")),
+    element("ul", "", ...cards, newCard()),
   ]);
 }
 
@@ -390,17 +419,19 @@ function renderEmpty(side, content) {
 }
 
 function renderTheme() {
-  const i = Math.max(0, themes.findIndex((t) => t.value === (data.theme ?? null)));
-  const next = themes[(i + 1) % themes.length];
+  const dark = data.theme === "dark";
   const b = document.querySelector("#theme");
-  b.innerHTML = `<svg class="line" viewBox="0 0 24 24" aria-hidden="true">${themes[i].icon}</svg><span>${themes[i].label}</span>`;
-  b.ariaLabel = b.title = `${themes[i].hint}. Bấm để đổi sang: ${next.label}`;
-  b.onclick = () => invoke("set_theme", { theme: next.value }).catch((e) => alert(e));
+  b.innerHTML = `${dark ? MOON : SUN}<span>${dark ? "Nền tối" : "Nền sáng"}</span>`;
+  b.ariaLabel = b.title = dark ? "Đổi sang nền sáng" : "Đổi sang nền tối";
+  b.onclick = () => invoke("set_theme", { theme: dark ? "light" : "dark" }).catch((e) => alert(e));
 }
 
 function update(next) {
   const moved = next.active !== data.active;
-  if (data.managing && !next.managing) editing = null;
+  if (data.managing && !next.managing) {
+    editing = null;
+    choosing = false;
+  }
   data = next;
   render();
   if (moved) document.querySelector("#accounts .open-left")?.scrollIntoView({ block: "nearest" });

@@ -61,7 +61,7 @@ struct Account {
     /// One of the names in `colors` in ui/main.js.
     #[serde(default)]
     color: Option<String>,
-    /// A 64x64 picture as a data URL.
+    /// A 64x64 picture as a data URL, or one of the names in `glyphs` in ui/main.js.
     #[serde(default)]
     avatar: Option<String>,
     /// Off: no page is open, so it uses no memory and gets no messages. The login stays.
@@ -89,7 +89,7 @@ struct Data {
     /// The account that was open before `active`.
     #[serde(skip)]
     previous: Option<String>,
-    /// `None` follows Windows. Files saved before this setting existed have no such field.
+    /// Only missing in files saved before this setting existed.
     #[serde(default)]
     theme: Option<Theme>,
     #[serde(skip_deserializing)]
@@ -389,10 +389,10 @@ async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String
 
 /// Also switches the pages inside, for the services that follow the system theme.
 #[tauri::command]
-async fn set_theme(app: AppHandle, theme: Option<Theme>) -> std::result::Result<(), String> {
-    app.set_theme(theme);
+async fn set_theme(app: AppHandle, theme: Theme) -> std::result::Result<(), String> {
+    app.set_theme(Some(theme));
     app.state::<Store>()
-        .update(&app, |data| data.theme = theme)
+        .update(&app, |data| data.theme = Some(theme))
         .map_err(|e| e.to_string())
 }
 
@@ -556,13 +556,13 @@ fn main() {
             fs::create_dir_all(&dir)?;
             let file = dir.join("accounts.json");
             // A damaged file stops the start instead of being overwritten with an empty list.
-            let data: Data = match fs::read(&file) {
+            let mut data: Data = match fs::read(&file) {
                 Ok(bytes) => serde_json::from_slice(&bytes)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
                 Err(e) => return Err(e.into()),
             };
             let accounts = data.accounts.clone();
-            app.handle().set_theme(data.theme);
+            app.handle().set_theme(Some(*data.theme.get_or_insert(Theme::Light)));
             app.manage(Store {
                 file,
                 data: Mutex::new(data),
