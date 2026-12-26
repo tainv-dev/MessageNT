@@ -210,10 +210,11 @@ fn show_window(app: &AppHandle) {
     }
 }
 
-fn activate(app: &AppHandle, id: &str) -> Result<()> {
+/// `None` shows our own "no account yet" page instead of an account.
+fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
     app.state::<Store>().update(app, |data| {
-        if data.accounts.iter().any(|a| a.id == id) {
-            data.active = Some(id.into());
+        if id.is_none_or(|id| data.accounts.iter().any(|a| a.id == id)) {
+            data.active = id.map(Into::into);
         }
     })?;
     layout(app)
@@ -225,8 +226,8 @@ fn state(store: State<Store>) -> Data {
 }
 
 #[tauri::command]
-async fn select(app: AppHandle, id: String) -> std::result::Result<(), String> {
-    activate(&app, &id).map_err(|e| e.to_string())
+async fn select(app: AppHandle, id: Option<String>) -> std::result::Result<(), String> {
+    activate(&app, id.as_deref()).map_err(|e| e.to_string())
 }
 
 // Async on purpose: creating a webview from a sync command deadlocks on Windows.
@@ -241,7 +242,7 @@ async fn add(app: AppHandle, account: Account) -> std::result::Result<(), String
         let id = account.id.clone();
         app.state::<Store>()
             .update(&app, |data| data.accounts.push(account.clone()))?;
-        activate(&app, &id)
+        activate(&app, Some(&id))
     };
     run().map_err(|e| e.to_string())
 }

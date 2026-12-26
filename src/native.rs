@@ -96,7 +96,7 @@ pub fn hook_notifications(
         toast(&title, &body, &from, move || {
             let (app, id) = (app.clone(), id.clone());
             let _ = app.clone().run_on_main_thread(move || {
-                let _ = crate::activate(&app, &id);
+                let _ = crate::activate(&app, Some(&id));
                 show_window(&app);
                 if let Some(n) = SHOWN.with_borrow_mut(|shown| shown.remove(&key)) {
                     let _ = unsafe { n.ReportClicked() };
