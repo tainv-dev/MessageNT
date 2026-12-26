@@ -18,10 +18,16 @@
       <button id="close" aria-label="Đóng, app vẫn chạy ngầm"><svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.500.5l-9 9"/></svg></button>
     </div>
   </header>
-  <main id="empty" hidden>
-    <h1></h1>
-    <p></p>
-    <button></button>
+  <main>
+    <section id="left">
+      <div class="bar"></div>
+      <div class="empty" hidden><h1></h1><p></p><button></button></div>
+    </section>
+    <div id="divider" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng hai bên" tabindex="0"></div>
+    <section id="right">
+      <div class="bar"></div>
+      <div class="empty" hidden><h1></h1><p></p><button></button></div>
+    </section>
   </main>
   <script src="main.js"></script>
 </body>

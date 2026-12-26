@@ -10,15 +10,17 @@ const PLUS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="
 const CROSS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
 // lucide (ISC)
 const POWER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>';
+const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>';
 // In the order the button steps through them. Icons: lucide (ISC).
 const themes = [
   { value: null, label: "Tự động", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
   { value: "light", label: "Sáng", hint: "Giao diện sáng", icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>' },
   { value: "dark", label: "Tối", hint: "Giao diện tối", icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
 ];
-let data = { accounts: [], active: null, unread: {} };
+let data = { accounts: [], active: null, split: null, unread: {} };
 let current = "zalo";
 let adding = false;
+let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
 let editing = null; // { what: "rename" | "remove", account }
 
@@ -98,6 +100,16 @@ function powerSwitch(a) {
   return b;
 }
 
+const pin = (id) => invoke("pin", { id }).catch((e) => alert(e));
+
+function sideButton(a) {
+  const pinned = a.id === data.split;
+  const b = iconButton(SIDE, pinned ? "Bỏ chia đôi" : "Mở bên phải, cạnh tài khoản khác", () => pin(pinned ? null : a.id));
+  b.classList.add("side");
+  b.ariaPressed = pinned;
+  return b;
+}
+
 function tab(a) {
   const active = a.id === data.active;
   const name = button([a.name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "name");
@@ -107,6 +119,7 @@ function tab(a) {
   const div = document.createElement("div");
   div.className = "tab";
   div.append(powerSwitch(a), name);
+  if (data.accounts.length > 1 && (active || a.id === data.split)) div.append(sideButton(a));
   if (active) div.append(iconButton(CROSS, `Xoá ${a.name}`, () => edit("remove", a)));
   return div;
 }
@@ -178,21 +191,46 @@ function render() {
   );
   renderAccounts();
   renderTheme();
-  renderEmpty(label);
+  renderSides(label);
 }
 
-// Shown where the page would be: no account yet, or the open account is off.
-function renderEmpty(label) {
-  const off = data.accounts.find((a) => a.id === data.active && !a.on);
-  const empty = document.querySelector("#empty");
-  empty.hidden = of(current).length > 0 && !off;
-  const [title, text, action] = off
-    ? [`${off.name} đang tắt`, "Không tốn RAM và không báo tin. Bật lại không cần đăng nhập", `Bật ${off.name}`]
-    : [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`];
+function renderSides(label) {
+  const account = (id) => data.accounts.find((a) => a.id === id);
+  const [left, right] = [account(data.active), account(data.split)];
+  document.body.classList.toggle("split", !!right);
+  if (!dragging) document.body.style.setProperty("--ratio", data.ratio ?? 0.5);
+  renderBar("#left", left);
+  renderBar("#right", right);
+  if (right) document.querySelector("#right .bar").append(iconButton(CROSS, "Bỏ chia đôi", () => pin(null)));
+
+  const none = [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`, addAccount];
+  renderEmpty("#left", left ? offPage(left) : of(current).length === 0 ? none : null);
+  renderEmpty("#right", right ? offPage(right) : null);
+}
+
+function renderBar(side, a) {
+  const name = document.createElement("span");
+  name.textContent = a ? `${services[a.service].label} · ${a.name}` : "";
+  document.querySelector(`${side} .bar`).replaceChildren(name);
+}
+
+const offPage = (a) => a.on ? null : [
+  `${a.name} đang tắt`,
+  "Không tốn RAM và không báo tin. Bật lại không cần đăng nhập",
+  `Bật ${a.name}`,
+  () => setOn(a, true),
+];
+
+// Shown where the page would be: no account yet, or the account is off.
+function renderEmpty(side, content) {
+  const empty = document.querySelector(`${side} .empty`);
+  empty.hidden = !content;
+  if (!content) return;
+  const [title, text, action, onclick] = content;
   empty.querySelector("h1").textContent = title;
   empty.querySelector("p").textContent = text;
   empty.querySelector("button").textContent = action;
-  empty.querySelector("button").onclick = off ? () => setOn(off, true) : addAccount;
+  empty.querySelector("button").onclick = onclick;
 }
 
 function renderTheme() {
@@ -205,7 +243,7 @@ function renderTheme() {
 }
 
 function update(next) {
-  if (next.active !== data.active) {
+  if (next.active !== data.active || next.split !== data.split) {
     current = next.accounts.find((a) => a.id === next.active)?.service ?? current;
     editing = null;
   }
@@ -219,6 +257,45 @@ async function showMaximized() {
   b.ariaLabel = max ? "Thu về cỡ cũ" : "Phóng to";
   b.querySelector("path").setAttribute("d", max ? "M.5 2.500h7v7h-7zM2.500 2.500v-2h7v7h-2" : "M.5.5h9v9h-9z");
 }
+
+const divider = document.querySelector("#divider");
+let wanted = null; // newest position not sent yet
+let sending = false;
+// One call at a time and in order, so the pages keep up and an old step never lands after the saved one.
+async function setRatio(ratio, save) {
+  document.body.style.setProperty("--ratio", ratio);
+  wanted = { ratio, save };
+  if (sending) return;
+  sending = true;
+  try {
+    while (wanted) {
+      const next = wanted;
+      wanted = null;
+      await invoke("set_ratio", next);
+    }
+  } finally {
+    sending = false;
+  }
+}
+function ratioAt(x) {
+  const box = document.querySelector("main").getBoundingClientRect();
+  return Math.min(1, Math.max(0, (x - box.left - 4) / (box.width - 8)));
+}
+divider.onpointerdown = (e) => {
+  dragging = true;
+  divider.setPointerCapture(e.pointerId);
+};
+divider.onpointermove = (e) => { if (dragging) setRatio(ratioAt(e.clientX), false); };
+divider.onlostpointercapture = () => {
+  if (!dragging) return;
+  dragging = false;
+  setRatio(Number(document.body.style.getPropertyValue("--ratio")), true);
+};
+divider.ondblclick = () => setRatio(0.5, true);
+divider.onkeydown = (e) => {
+  const step = { ArrowLeft: -40, ArrowRight: 40 }[e.key];
+  if (step) setRatio(ratioAt(divider.getBoundingClientRect().x + 4 + step), true);
+};
 
 document.querySelector("#minimize").onclick = () => appWindow.minimize();
 document.querySelector("#maximize").onclick = () => appWindow.toggleMaximize();

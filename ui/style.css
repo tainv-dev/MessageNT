@@ -97,7 +97,9 @@ header {
 .icon { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-content: center; border-radius: 8px; }
 .tab .icon { width: 24px; height: 24px; margin-right: 4px; border-radius: 4px; }
 .tab .power { margin: 0 0 0 4px; }
-.tab .power svg { width: 14px; height: 14px; fill: none; }
+.tab .power svg, .side svg { width: 14px; height: 14px; fill: none; }
+.tab .side { margin-right: 0; }
+.side[aria-pressed="true"] { color: var(--text); background: var(--hover); }
 .tab .power[aria-checked="true"] { color: var(--on); }
 .tab:has([aria-checked="false"]) .name { color: var(--text-3); }
 #theme svg { width: 20px; height: 20px; stroke-width: 1.5; fill: none; stroke-linejoin: round; }
@@ -141,8 +143,31 @@ header {
   font-variant-numeric: tabular-nums;
 }
 
-#empty { place-self: center; text-align: center; color: var(--text-2); }
-#empty h1 { margin: 0 0 4px; font-size: 20px; line-height: 28px; font-weight: 500; color: var(--text); }
-#empty p { margin: 0 0 20px; }
-#empty button { height: 36px; padding: 0 16px; border-radius: 8px; background: var(--text); color: var(--bar); font-weight: 500; }
-#empty button:hover { opacity: 0.88; }
+main { min-width: 0; display: grid; }
+section { min-width: 0; display: grid; grid-template-rows: 1fr; }
+body:not(.split) :is(.bar, #divider, #right) { display: none; }
+/* Same sum as split_at in src/main.rs; the 32px bar is PANE_BAR there. */
+.split main {
+  grid-template-columns:
+    clamp(280px, calc((100% - 8px) * var(--ratio)), max(280px, calc(100% - 288px)))
+    8px 1fr;
+}
+.split section { grid-template-rows: 32px 1fr; }
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .icon { width: 24px; height: 24px; border-radius: 4px; }
+#divider { background: var(--rail); cursor: col-resize; touch-action: none; }
+#divider:hover, #divider:focus-visible { background: var(--text-3); outline: none; }
+
+.empty { place-self: center; padding: 24px; text-align: center; color: var(--text-2); }
+.empty h1 { margin: 0 0 4px; font-size: 20px; line-height: 28px; font-weight: 500; color: var(--text); }
+.empty p { margin: 0 0 20px; }
+.empty button { height: 36px; padding: 0 16px; border-radius: 8px; background: var(--text); color: var(--bar); font-weight: 500; }
+.empty button:hover { opacity: 0.88; }

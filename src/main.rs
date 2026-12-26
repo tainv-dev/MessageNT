@@ -16,6 +16,10 @@ use tauri::{
 // Must match the sizes in ui/style.css.
 const SIDEBAR: f64 = 72.0;
 const TOPBAR: f64 = 48.0;
+/// Only in split view: the bar above each side, the gap between them, the narrowest side.
+const PANE_BAR: f64 = 32.0;
+const GAP: f64 = 8.0;
+const MIN_PANE: f64 = 280.0;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -64,6 +68,15 @@ fn on() -> bool {
 struct Data {
     accounts: Vec<Account>,
     active: Option<String>,
+    /// The account kept open on the right in split view.
+    #[serde(default)]
+    split: Option<String>,
+    /// How much of the width the left side gets; half if never changed.
+    #[serde(default)]
+    ratio: Option<f64>,
+    /// The account that was open before `active`.
+    #[serde(skip)]
+    previous: Option<String>,
     /// `None` follows Windows. Files saved before this setting existed have no such field.
     #[serde(default)]
     theme: Option<Theme>,
@@ -72,6 +85,30 @@ struct Data {
 }
 
 impl Data {
+    fn has(&self, id: &str) -> bool {
+        self.accounts.iter().any(|a| a.id == id)
+    }
+
+    fn open(&mut self, id: Option<String>) {
+        if id != self.active {
+            self.previous = std::mem::replace(&mut self.active, id);
+        }
+    }
+
+    /// Keeps an account open on the right. The left side needs another one: the account
+    /// opened before this one, or else the first that is left.
+    fn pin(&mut self, id: &str) {
+        if !self.has(id) {
+            return;
+        }
+        if self.active.as_deref() == Some(id) {
+            let previous = self.previous.take().filter(|p| p != id && self.has(p));
+            let first = || self.accounts.iter().map(|a| &a.id).find(|a| *a != id).cloned();
+            self.active = previous.or_else(first);
+        }
+        self.split = Some(id.into());
+    }
+
     /// If the removed account was open, its nearest neighbour in the same app opens.
     fn remove(&mut self, id: &str) {
         let Some(i) = self.accounts.iter().position(|a| a.id == id) else {
@@ -79,13 +116,16 @@ impl Data {
         };
         let gone = self.accounts.remove(i);
         self.unread.remove(id);
+        if self.split.as_deref() == Some(id) {
+            self.split = None;
+        }
         if self.active.as_deref() == Some(id) {
             let (before, after) = self.accounts.split_at(i);
             self.active = before
                 .iter()
                 .rev()
                 .chain(after)
-                .find(|a| a.service == gone.service)
+                .find(|a| a.service == gone.service && self.split.as_ref() != Some(&a.id))
                 .map(|a| a.id.clone());
         }
     }
@@ -209,26 +249,41 @@ fn raise_resize_edges(window: &Window) -> tauri::Result<()> {
     window.set_resizable(true)
 }
 
-/// Shows the active account below the top bar and hides the others.
+/// Width of the left side and where the right side starts. Same sum as `body.split` in style.css.
+fn split_at(width: f64, ratio: f64) -> (f64, f64) {
+    let most = (width - GAP - MIN_PANE).max(MIN_PANE);
+    let left = ((width - GAP) * ratio).clamp(MIN_PANE, most);
+    (left, left + GAP)
+}
+
+/// Shows the active account below the top bar, and the split one beside it. Hides the others.
 /// Hidden pages keep running, so they still receive messages.
 fn layout(app: &AppHandle) -> Result<()> {
     let window = app.get_window("main").ok_or("no window")?;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let data = app.state::<Store>().data.lock().unwrap().clone();
     let window_visible = window.is_visible()?;
+    let width = size.width - SIDEBAR;
+    let (left, right) = split_at(width, data.ratio.unwrap_or(0.5));
+    let is_split = data.split.is_some();
+    let top = TOPBAR + if is_split { PANE_BAR } else { 0.0 };
     for account in &data.accounts {
         let Some(webview) = app.get_webview(&account.id) else {
             continue;
         };
-        let visible = window_visible && data.active.as_ref() == Some(&account.id);
-        if visible {
+        let id = Some(&account.id);
+        let place = if data.split.as_ref() == id {
+            Some((right, width - right))
+        } else if data.active.as_ref() == id {
+            Some((0.0, if is_split { left } else { width }))
+        } else {
+            None
+        };
+        let visible = window_visible && place.is_some();
+        if let (true, Some((x, width))) = (window_visible, place) {
             webview.set_bounds(Rect {
-                position: LogicalPosition::new(SIDEBAR, TOPBAR).into(),
-                size: LogicalSize::new(
-                    (size.width - SIDEBAR).max(1.0),
-                    (size.height - TOPBAR).max(1.0),
-                )
-                .into(),
+                position: LogicalPosition::new(SIDEBAR + x, top).into(),
+                size: LogicalSize::new(width.max(1.0), (size.height - top).max(1.0)).into(),
             })?;
             webview.show()?;
         } else {
@@ -252,9 +307,17 @@ fn show_window(app: &AppHandle) {
 
 /// `None` shows our own "no account yet" page instead of an account.
 fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
-    app.state::<Store>().update(app, |data| {
-        if id.is_none_or(|id| data.accounts.iter().any(|a| a.id == id)) {
-            data.active = id.map(Into::into);
+    let store = app.state::<Store>();
+    // Already open on the right: go there instead of showing it twice.
+    if id.is_some() && store.data.lock().unwrap().split.as_deref() == id {
+        if let Some(webview) = id.and_then(|id| app.get_webview(id)) {
+            webview.set_focus()?;
+        }
+        return Ok(());
+    }
+    store.update(app, |data| {
+        if id.is_none_or(|id| data.has(id)) {
+            data.open(id.map(Into::into));
         }
     })?;
     layout(app)
@@ -296,6 +359,32 @@ async fn set_theme(app: AppHandle, theme: Option<Theme>) -> std::result::Result<
     app.state::<Store>()
         .update(&app, |data| data.theme = theme)
         .map_err(|e| e.to_string())
+}
+
+/// `None` ends split view.
+#[tauri::command]
+async fn pin(app: AppHandle, id: Option<String>) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| match &id {
+            Some(id) => data.pin(id),
+            None => data.split = None,
+        })
+        .and_then(|_| layout(&app))
+        .map_err(|e| e.to_string())
+}
+
+/// Called for every step of a drag; only the last step is saved.
+#[tauri::command]
+async fn set_ratio(app: AppHandle, ratio: f64, save: bool) -> std::result::Result<(), String> {
+    let store = app.state::<Store>();
+    let ratio = Some(ratio.clamp(0.0, 1.0));
+    let saved = if save {
+        store.update(&app, |data| data.ratio = ratio)
+    } else {
+        store.data.lock().unwrap().ratio = ratio;
+        Ok(())
+    };
+    saved.and_then(|_| layout(&app)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -374,7 +463,7 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, rename, remove, set_on, set_theme
+            state, select, add, rename, remove, set_on, set_theme, pin, set_ratio
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -397,7 +486,7 @@ fn main() {
             let window = WindowBuilder::new(app, "main")
                 .title("MessageNT")
                 .inner_size(1280.0, 800.0)
-                .min_inner_size(640.0, 480.0)
+                .min_inner_size(SIDEBAR + 2.0 * MIN_PANE + GAP, 480.0)
                 .build()?;
             let ui = window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())).auto_resize(),
@@ -481,14 +570,47 @@ mod tests {
         assert_eq!(unread("An (work) (2)"), 2);
     }
 
-    #[test]
-    fn removing_the_open_account_opens_its_neighbour() {
-        let account = |id: &str, service| Account {
+    fn account(id: &str, service: Service) -> Account {
+        Account {
             id: id.into(),
             service,
             name: id.into(),
             on: true,
+        }
+    }
+
+    #[test]
+    fn split_view_never_shows_one_account_twice() {
+        let mut data = Data {
+            accounts: vec![
+                account("z1", Service::Zalo),
+                account("z2", Service::Zalo),
+                account("f1", Service::Facebook),
+            ],
+            ..Default::default()
         };
+        data.open(Some("z2".into()));
+        data.open(Some("f1".into()));
+        data.pin("f1"); // Facebook goes right, the Zalo opened before it comes back
+        assert_eq!((data.active.as_deref(), data.split.as_deref()), (Some("z2"), Some("f1")));
+        data.pin("z2"); // nothing was opened before: take another account
+        assert_eq!((data.active.as_deref(), data.split.as_deref()), (Some("z1"), Some("z2")));
+        data.remove("z1"); // its only neighbour is already on the right
+        assert_eq!((data.active.as_deref(), data.split.as_deref()), (None, Some("z2")));
+        data.remove("z2");
+        assert_eq!(data.split, None);
+    }
+
+    #[test]
+    fn both_sides_stay_wide_enough() {
+        assert_eq!(split_at(1208.0, 0.5), (600.0, 608.0));
+        assert_eq!(split_at(1208.0, 0.0), (280.0, 288.0));
+        assert_eq!(split_at(1208.0, 1.0), (920.0, 928.0));
+        assert_eq!(split_at(568.0, 0.9), (280.0, 288.0));
+    }
+
+    #[test]
+    fn removing_the_open_account_opens_its_neighbour() {
         let mut data = Data {
             accounts: vec![
                 account("z1", Service::Zalo),
