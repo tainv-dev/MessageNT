@@ -87,6 +87,9 @@ struct Data {
     theme: Option<Theme>,
     #[serde(skip_deserializing)]
     unread: HashMap<String, u32>,
+    /// The accounts page is open. The chat pages would cover it, so they are hidden meanwhile.
+    #[serde(skip_deserializing)]
+    managing: bool,
 }
 
 impl Data {
@@ -267,7 +270,7 @@ fn layout(app: &AppHandle) -> Result<()> {
     let window = app.get_window("main").ok_or("no window")?;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let data = app.state::<Store>().data.lock().unwrap().clone();
-    let window_visible = window.is_visible()?;
+    let window_visible = window.is_visible()? && !data.managing;
     let width = size.width - SIDEBAR;
     let (left, right) = split_at(width, data.ratio.unwrap_or(0.5));
     for account in &data.accounts {
@@ -313,12 +316,15 @@ fn activate(app: &AppHandle, id: Option<&str>) -> Result<()> {
     let store = app.state::<Store>();
     // Already open on the right: go there instead of showing it twice.
     if id.is_some() && store.data.lock().unwrap().split.as_deref() == id {
+        store.update(app, |data| data.managing = false)?;
+        layout(app)?;
         if let Some(webview) = id.and_then(|id| app.get_webview(id)) {
             webview.set_focus()?;
         }
         return Ok(());
     }
     store.update(app, |data| {
+        data.managing = false;
         if id.is_none_or(|id| data.has(id)) {
             data.open(id.map(Into::into));
         }
@@ -361,6 +367,15 @@ async fn set_theme(app: AppHandle, theme: Option<Theme>) -> std::result::Result<
     app.set_theme(theme);
     app.state::<Store>()
         .update(&app, |data| data.theme = theme)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens or closes the accounts page.
+#[tauri::command]
+async fn manage(app: AppHandle, open: bool) -> std::result::Result<(), String> {
+    app.state::<Store>()
+        .update(&app, |data| data.managing = open)
+        .and_then(|_| layout(&app))
         .map_err(|e| e.to_string())
 }
 
@@ -495,7 +510,8 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, customize, remove, set_on, set_theme, pin, set_ratio
+            state, select, add, customize, remove, set_on, set_theme, pin, set_ratio,
+            manage
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

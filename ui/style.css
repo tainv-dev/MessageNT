@@ -33,16 +33,17 @@ button {
   transition: background-color var(--ease), color var(--ease), box-shadow var(--ease), opacity var(--ease), transform var(--ease);
 }
 button:active { transform: scale(0.94); }
-.tab:has(.name:active) { transform: scale(0.98); }
-.tab .name:active, #window button:active { transform: none; }
+#window button:active { transform: none; }
+.tab:active, .open:active { transform: scale(0.98); }
 aside, header, .tab, #divider { transition: background-color var(--ease), box-shadow var(--ease), opacity var(--ease), transform var(--ease); }
 /* Things that appear fade in from a little smaller or lower. This runs even when Windows has its
    animations off: the only user has them off there and asked for them here. */
-.lamp, .empty { transition: opacity var(--ease), transform var(--ease); }
+[hidden] { display: none !important; }
+.lamp, .empty, #page { transition: opacity var(--ease), transform var(--ease); }
 @starting-style {
-  .tab, .tab .icon, .lamp { opacity: 0; transform: scale(0.8); }
+  .tab, #side .icon, .lamp { opacity: 0; transform: scale(0.8); }
   #pinned .tab { transform: translateX(24px); }
-  .look, .question, .empty { opacity: 0; transform: translateY(4px); }
+  .look, .question, .empty, #page { opacity: 0; transform: translateY(4px); }
 }
 button:hover { background: var(--hover); color: var(--text); }
 button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
@@ -91,36 +92,61 @@ header {
   overflow-x: auto;
   scrollbar-width: none;
 }
-.tab { flex: none; display: flex; align-items: center; border-radius: 8px; }
-/* The open accounts are tinted in their own color, so it is clear who is replying. */
-.tab:has([aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--mark) 20%, var(--raised));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark) 45%, transparent);
-}
-.tab .name {
+.tab {
+  flex: none;
   height: 32px;
-  padding: 0 12px 0 4px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   gap: 8px;
   border-radius: 8px;
 }
-.tab [aria-pressed="true"] { color: var(--text); padding-right: 4px !important; }
-.tab [aria-pressed="true"]:hover { background: none; }
+/* The open accounts are tinted in their own color, so it is clear who is replying. */
+.tab[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--mark) 20%, var(--raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark) 45%, transparent);
+  color: var(--text);
+}
+.tab.off { color: var(--text-3); }
+.tab.off img { opacity: 0.5; }
 .icon { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-content: center; border-radius: 8px; }
-.tab .icon { width: 24px; height: 24px; margin-right: 4px; border-radius: 4px; }
-.tab .power { margin: 0 0 0 4px; }
-.tab .icon svg { width: 14px; height: 14px; fill: none; }
-.tab .icon:not(:last-child) { margin-right: 0; }
-.side[aria-pressed="true"] { color: var(--text); background: var(--hover); }
-.tab .power[aria-checked="true"] { color: var(--on); }
-.tab:has([aria-checked="false"]) .name { color: var(--text-3); }
+.icon svg, .photo svg, #manage svg { fill: none; stroke-width: 1.5; }
+#side { display: flex; align-items: center; }
+#side [aria-pressed="true"] { color: var(--text); background: var(--hover); }
+#manage svg { width: 20px; height: 20px; }
+#manage[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+aside > div { display: grid; gap: 4px; }
 #theme svg { width: 20px; height: 20px; stroke-width: 1.5; fill: none; stroke-linejoin: round; }
 .line { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .tab img { width: 20px; height: 20px; border-radius: 50%; }
 #pinned { flex: none; display: flex; align-items: center; padding: 0 8px; }
-#pinned .tab > img { width: 16px; height: 16px; margin-left: 8px; border-radius: 0; }
-#pinned .name { display: block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pinned img:first-child { width: 16px; height: 16px; border-radius: 0; }
+#pinned .tab span:not(.lamp) { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#page { overflow-y: auto; padding: 32px; }
+#page > * { max-width: 640px; margin: 0 auto; }
+#page h1 { font-size: 20px; line-height: 28px; font-weight: 500; }
+#page p { color: var(--text-2); }
+.group { padding-top: 32px; }
+.group h2 { margin: 0 0 8px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.group h2 img { width: 20px; height: 20px; }
+.group h2 button { margin-left: auto; height: 32px; padding: 0 12px; border-radius: 8px; }
+.group p { margin: 0; padding: 0 0 0 28px; }
+.group ul { margin: 0; padding: 4px; list-style: none; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.account, .editor { height: 56px; padding: 0 12px 0 0; display: flex; align-items: center; gap: 4px; }
+.editor { padding: 0 8px; }
+.open { flex: 1; min-width: 0; height: 100%; padding: 0 8px; display: flex; align-items: center; gap: 12px; border-radius: 8px; text-align: left; color: var(--text); }
+.who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who small { display: block; font-size: 12px; line-height: 16px; color: var(--text-2); }
+.photo { flex: none; width: 32px; height: 32px; display: grid; place-content: center; border-radius: 50%; background: color-mix(in srgb, var(--mark) 80%, black); color: #ffffff; }
+.photo img { width: 32px; height: 32px; border-radius: 50%; }
+.account:has([aria-checked="false"]) .photo { opacity: 0.4; }
+.switch { flex: none; width: 36px; height: 20px; margin-left: 8px; padding: 2px; border-radius: 10px; background: var(--text-3); }
+.switch span { display: block; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; transition: transform var(--ease); }
+.switch:hover { background: var(--text-2); }
+.switch[aria-checked="true"], .switch[aria-checked="true"]:hover { background: #15803d; }
+.switch[aria-checked="true"] span { transform: translateX(16px); }
+.switch:focus-visible { outline-offset: 2px; }
 .look, .question { transition: opacity var(--ease), transform var(--ease); }
 .look { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .look > button { flex: none; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--text); }
@@ -133,13 +159,13 @@ header {
   padding: 0 12px;
   border: 0;
   border-radius: 8px;
-  background: var(--raised);
+  background: var(--bar);
   color: var(--text);
   font: inherit;
   outline: 2px solid var(--text);
   outline-offset: -2px;
 }
-.look .swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 4px solid var(--bar); background: var(--mark); }
+.look .swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 4px solid var(--raised); background: var(--mark); }
 .look .swatch[aria-pressed="true"] { border-width: 3px; box-shadow: 0 0 0 2px var(--text); }
 .look .done { margin-left: 4px; box-shadow: inset 0 0 0 1px var(--line); }
 .question { display: flex; align-items: center; gap: 8px; padding-left: 8px; white-space: nowrap; }
@@ -169,6 +195,7 @@ header {
   font-variant-numeric: tabular-nums;
 }
 
+main, #page { grid-area: 2 / 2; min-height: 0; }
 main { min-width: 0; display: grid; }
 section { min-width: 0; display: grid; }
 body:not(.split) :is(#divider, #right) { display: none; }

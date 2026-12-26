@@ -6,11 +6,10 @@ const services = {
   telegram: { label: "Telegram", icon: "icons/telegram.svg" },
   facebook: { label: "Facebook", icon: "icons/facebook.png" },
 };
-const PLUS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-const CROSS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
 // lucide (ISC)
-const POWER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>';
 const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>';
+const TRASH = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+const USER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
 const PENCIL = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.17 6.83a2.82 2.82 0 0 0-4-4L4 16l-2 6 6-2zM15 5l4 4"/></svg>';
 // In the order the button steps through them. Icons: lucide (ISC).
 const themes = [
@@ -32,7 +31,7 @@ let current = "zalo";
 let adding = false;
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
-let editing = null; // { what: "look" | "remove", account }
+let editing = null; // on the accounts page: { what: "look" | "remove", account, el }
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
 const unread = (accounts) => accounts.reduce((sum, a) => sum + (data.unread[a.id] ?? 0), 0);
@@ -47,7 +46,7 @@ function icon(src) {
 
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // --ease in style.css
 const same = (a, b) =>
-  a.nodeName === b.nodeName && ["class", "data-key"].every((k) => a.getAttribute?.(k) === b.getAttribute?.(k));
+  a.nodeName === b.nodeName && a.classList?.[0] === b.classList?.[0] && a.dataset?.key === b.dataset?.key;
 
 // Shows `nodes` in `parent` but keeps the elements that are already there, so a running
 // transition and the keyboard focus survive a redraw.
@@ -64,6 +63,7 @@ function fill(parent, nodes) {
 }
 
 function patch(old, node) {
+  if (old === editing?.el) return old; // the user is typing in it
   if (old.nodeType === Node.TEXT_NODE) {
     if (old.data !== node.data) old.data = node.data;
     return old;
@@ -121,14 +121,14 @@ const picture = (a) => (a.avatar ? [icon(a.avatar)] : []);
 
 function openService(service) {
   current = service;
-  editing = null;
   const first = of(service).find((a) => a.id === data.active) ?? of(service)[0];
   invoke("select", { id: first?.id ?? null });
   render();
 }
 
-function addAccount() {
+function addAccount(service = current) {
   if (adding) return; // a double click must not add two accounts
+  current = service;
   adding = true;
   const id = crypto.randomUUID().replaceAll("-", "");
   const names = of(current).map((a) => a.name);
@@ -147,6 +147,8 @@ function edit(what, account) {
   render();
 }
 
+const manage = (open) => invoke("manage", { open }).catch((e) => alert(e));
+
 function setOn(a, on) {
   if (switching.has(a.id)) return;
   switching.add(a.id);
@@ -156,8 +158,9 @@ function setOn(a, on) {
 }
 
 function powerSwitch(a) {
-  const b = iconButton(POWER, a.on ? `Tắt ${a.name}: trả RAM, ngừng báo tin` : `Bật ${a.name}`, () => setOn(a, !a.on));
-  b.classList.add("power");
+  const b = button([document.createElement("span")], () => setOn(a, !a.on), "switch");
+  b.ariaLabel = `Bật ${a.name}`;
+  b.title = a.on ? "Tắt để trả RAM, tài khoản sẽ ngừng báo tin" : "Bật để nhận tin";
   b.setAttribute("role", "switch");
   b.ariaChecked = a.on;
   return b;
@@ -165,35 +168,26 @@ function powerSwitch(a) {
 
 const pin = (id) => invoke("pin", { id }).catch((e) => alert(e));
 
-function sideButton(a) {
-  const pinned = a.id === data.split;
-  const b = iconButton(SIDE, pinned ? "Bỏ chia đôi" : "Mở bên phải, cạnh tài khoản khác", () => pin(pinned ? null : a.id));
-  b.classList.add("side");
-  b.ariaPressed = pinned;
-  return b;
+function sideButton() {
+  const open = data.accounts.find((a) => a.id === data.active);
+  if (data.managing || (!data.split && (!open || data.accounts.length < 2))) return [];
+  const b = iconButton(SIDE, data.split ? "Bỏ chia đôi" : `Mở ${open.name} ở bên phải`, () => pin(data.split ? null : open.id));
+  b.ariaPressed = !!data.split;
+  return [b];
 }
 
 function tab(a) {
-  const active = a.id === data.active;
-  const name = button([...picture(a), a.name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "name");
-  name.ariaPressed = active;
-  name.title = "Bấm đúp để đổi tên, màu và ảnh";
-  name.ondblclick = () => edit("look", a);
-  const div = document.createElement("div");
-  div.className = "tab";
-  div.dataset.key = a.id;
-  paint(div, a);
   const pinned = a.id === data.split;
-  if (pinned) div.append(icon(services[a.service].icon)); // it can belong to another app than the tabs beside it
-  div.append(powerSwitch(a), name);
-  if (pinned || (active && data.accounts.length > 1)) div.append(sideButton(a));
-  if (active) {
-    div.append(
-      iconButton(PENCIL, `Đổi tên, màu và ảnh của ${a.name}`, () => edit("look", a)),
-      iconButton(CROSS, `Xoá ${a.name}`, () => edit("remove", a)),
-    );
-  }
-  return div;
+  const name = document.createElement("span");
+  name.textContent = a.name;
+  const b = button([...(pinned ? [icon(services[a.service].icon)] : []), ...picture(a), name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "tab");
+  b.dataset.key = a.id;
+  b.ariaPressed = pinned || a.id === data.active;
+  b.title = a.on ? "Bấm đúp để đổi tên, màu và ảnh" : "Đang tắt";
+  b.ondblclick = () => { edit("look", a); manage(true); };
+  b.classList.toggle("off", !a.on);
+  paint(b, a);
+  return b;
 }
 
 async function shrink(file) {
@@ -290,26 +284,69 @@ function removeQuestion(a) {
 
 function renderAccounts() {
   const pinned = data.accounts.find((a) => a.id === data.split);
-  fill(document.querySelector("#pinned"), pinned ? [tab(pinned)] : []);
+  const others = of(current).filter((a) => a.id !== data.split);
   const row = document.querySelector("#accounts");
-  const key = editing ? editing.what + editing.account.id : "";
-  // New messages redraw the row; they must not reset what the user is typing.
-  if (key && row.dataset.editing === key) return;
-  row.dataset.editing = key;
-  if (editing?.what === "remove") {
-    row.replaceChildren(removeQuestion(editing.account));
-    row.querySelector(".cancel").focus();
-    return;
+  glide(row, () => fill(row, data.managing ? [] : others.map(tab)));
+  fill(document.querySelector("#pinned"), pinned && !data.managing ? [tab(pinned)] : []);
+  fill(document.querySelector("#side"), sideButton());
+}
+
+function element(tag, className, ...content) {
+  const e = document.createElement(tag);
+  e.className = className;
+  e.append(...content);
+  return e;
+}
+
+function accountRow(a) {
+  const photo = element("span", "photo", ...picture(a));
+  if (!a.avatar) photo.innerHTML = USER;
+  const state = element("small", "", a.on ? "Đang bật" : "Đang tắt");
+  const open = button([photo, element("span", "who", a.name, state), ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "open");
+  open.title = `Mở ${a.name}`;
+  const row = element("li", "account", open,
+    iconButton(PENCIL, `Đổi tên, màu và ảnh của ${a.name}`, () => edit("look", a)),
+    iconButton(TRASH, `Xoá ${a.name}`, () => edit("remove", a)),
+    powerSwitch(a));
+  row.dataset.key = a.id;
+  paint(row, a);
+  return row;
+}
+
+// While it is open, redraws get an empty stand-in: moving the real one would take the focus away.
+function editRow() {
+  const { what, account } = editing;
+  const key = what + account.id;
+  if (!editing.el) {
+    editing.el = element("li", "editor", what === "look" ? lookEditor(account) : removeQuestion(account));
+    editing.el.dataset.key = key;
+    const field = editing.el.querySelector(".rename, .cancel");
+    requestAnimationFrame(() => { field.focus(); field.select?.(); });
+    return editing.el;
   }
-  if (editing?.what === "look") {
-    row.replaceChildren(lookEditor(editing.account));
-    row.querySelector(".rename").select();
-    return;
-  }
-  glide(row, () => fill(row, [
-    ...of(current).filter((a) => a.id !== data.split).map(tab),
-    iconButton(PLUS, `Thêm tài khoản ${services[current].label}`, addAccount),
-  ]));
+  const standIn = element("li", "editor");
+  standIn.dataset.key = key;
+  return standIn;
+}
+
+function renderPage() {
+  const page = document.querySelector("#page");
+  page.hidden = !data.managing;
+  document.querySelector("main").hidden = data.managing;
+  if (!data.managing) return;
+  const on = data.accounts.filter((a) => a.on).length;
+  fill(page, [
+    element("h1", "", "Tài khoản"),
+    element("p", "", `${on} đang bật, ${data.accounts.length - on} đang tắt. Tài khoản tắt không tốn RAM và không báo tin`),
+    ...Object.entries(services).map(([key, s]) => {
+      const rows = of(key).map((a) => (editing?.account.id === a.id ? editRow() : accountRow(a)));
+      const group = element("section", "group",
+        element("h2", "", icon(s.icon), s.label, button(["Thêm tài khoản"], () => addAccount(key))),
+        rows.length ? element("ul", "", ...rows) : element("p", "", "Chưa có tài khoản"));
+      group.dataset.key = key;
+      return group;
+    }),
+  ]);
 }
 
 function render() {
@@ -317,11 +354,15 @@ function render() {
   fill(document.querySelector("#apps"),
     Object.entries(services).map(([key, s]) => {
       const b = button([icon(s.icon), s.label, ...lamp(unread(of(key)))], () => openService(key));
-      b.ariaPressed = key === current;
+      b.ariaPressed = !data.managing && key === current;
       return b;
     }),
   );
+  const m = document.querySelector("#manage");
+  m.ariaPressed = !!data.managing;
+  m.onclick = () => manage(!data.managing);
   renderAccounts();
+  renderPage();
   renderTheme();
   renderSides(label);
 }
@@ -332,7 +373,7 @@ function renderSides(label) {
   document.body.classList.toggle("split", !!right);
   if (!dragging) document.body.style.setProperty("--ratio", data.ratio ?? 0.5);
 
-  const none = [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`, addAccount];
+  const none = [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`, () => addAccount()];
   renderEmpty("#left", left ? offPage(left) : of(current).length === 0 ? none : null);
   renderEmpty("#right", right ? offPage(right) : null);
 }
@@ -368,8 +409,8 @@ function renderTheme() {
 function update(next) {
   if (next.active !== data.active || next.split !== data.split) {
     current = next.accounts.find((a) => a.id === next.active)?.service ?? current;
-    editing = null;
   }
+  if (data.managing && !next.managing) editing = null;
   data = next;
   render();
 }
