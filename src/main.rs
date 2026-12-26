@@ -16,8 +16,7 @@ use tauri::{
 // Must match the sizes in ui/style.css.
 const SIDEBAR: f64 = 72.0;
 const TOPBAR: f64 = 48.0;
-/// Only in split view: the bar above each side, the gap between them, the narrowest side.
-const PANE_BAR: f64 = 32.0;
+/// Only in split view: the gap between the sides, and the narrowest side.
 const GAP: f64 = 8.0;
 const MIN_PANE: f64 = 280.0;
 
@@ -55,6 +54,12 @@ struct Account {
     id: String,
     service: Service,
     name: String,
+    /// One of the names in `colors` in ui/main.js.
+    #[serde(default)]
+    color: Option<String>,
+    /// A 64x64 picture as a data URL.
+    #[serde(default)]
+    avatar: Option<String>,
     /// Off: no page is open, so it uses no memory and gets no messages. The login stays.
     #[serde(default = "on")]
     on: bool,
@@ -265,8 +270,6 @@ fn layout(app: &AppHandle) -> Result<()> {
     let window_visible = window.is_visible()?;
     let width = size.width - SIDEBAR;
     let (left, right) = split_at(width, data.ratio.unwrap_or(0.5));
-    let is_split = data.split.is_some();
-    let top = TOPBAR + if is_split { PANE_BAR } else { 0.0 };
     for account in &data.accounts {
         let Some(webview) = app.get_webview(&account.id) else {
             continue;
@@ -275,15 +278,15 @@ fn layout(app: &AppHandle) -> Result<()> {
         let place = if data.split.as_ref() == id {
             Some((right, width - right))
         } else if data.active.as_ref() == id {
-            Some((0.0, if is_split { left } else { width }))
+            Some((0.0, if data.split.is_some() { left } else { width }))
         } else {
             None
         };
         let visible = window_visible && place.is_some();
         if let (true, Some((x, width))) = (window_visible, place) {
             webview.set_bounds(Rect {
-                position: LogicalPosition::new(SIDEBAR + x, top).into(),
-                size: LogicalSize::new(width.max(1.0), (size.height - top).max(1.0)).into(),
+                position: LogicalPosition::new(SIDEBAR + x, TOPBAR).into(),
+                size: LogicalSize::new(width.max(1.0), (size.height - TOPBAR).max(1.0)).into(),
             })?;
             webview.show()?;
         } else {
@@ -417,15 +420,27 @@ async fn set_on(app: AppHandle, id: String, on: bool) -> std::result::Result<(),
 }
 
 #[tauri::command]
-async fn rename(app: AppHandle, id: String, name: String) -> std::result::Result<(), String> {
+async fn customize(
+    app: AppHandle,
+    id: String,
+    name: String,
+    color: Option<String>,
+    avatar: Option<String>,
+) -> std::result::Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Tên không được để trống".into());
+    }
+    // The whole file is written on every change, so a full-size photo must not get in.
+    if avatar.as_ref().is_some_and(|a| a.len() > 64 * 1024) {
+        return Err("Ảnh quá lớn".into());
     }
     app.state::<Store>()
         .update(&app, |data| {
             if let Some(account) = data.accounts.iter_mut().find(|a| a.id == id) {
                 account.name = name.into();
+                account.color = color;
+                account.avatar = avatar;
             }
         })
         .map_err(|e| e.to_string())
@@ -463,7 +478,7 @@ fn main() {
             show_window(app)
         }))
         .invoke_handler(tauri::generate_handler![
-            state, select, add, rename, remove, set_on, set_theme, pin, set_ratio
+            state, select, add, customize, remove, set_on, set_theme, pin, set_ratio
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -575,6 +590,8 @@ mod tests {
             id: id.into(),
             service,
             name: id.into(),
+            color: None,
+            avatar: None,
             on: true,
         }
     }

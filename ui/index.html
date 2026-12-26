@@ -12,6 +12,7 @@
   </aside>
   <header data-tauri-drag-region>
     <div id="accounts" role="group" aria-label="Tài khoản" data-tauri-drag-region></div>
+    <div id="pinned" role="group" aria-label="Tài khoản bên phải"></div>
     <div id="window">
       <button id="minimize" aria-label="Thu nhỏ"><svg viewBox="0 0 10 10"><path d="M0 5.500h10"/></svg></button>
       <button id="maximize" aria-label="Phóng to"><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg></button>
@@ -20,12 +21,10 @@
   </header>
   <main>
     <section id="left">
-      <div class="bar"></div>
       <div class="empty" hidden><h1></h1><p></p><button></button></div>
     </section>
     <div id="divider" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng hai bên" tabindex="0"></div>
     <section id="right">
-      <div class="bar"></div>
       <div class="empty" hidden><h1></h1><p></p><button></button></div>
     </section>
   </main>

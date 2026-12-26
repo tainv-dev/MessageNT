@@ -11,18 +11,28 @@ const CROSS = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d=
 // lucide (ISC)
 const POWER = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>';
 const SIDE = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>';
+const PENCIL = '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.17 6.83a2.82 2.82 0 0 0-4-4L4 16l-2 6 6-2zM15 5l4 4"/></svg>';
 // In the order the button steps through them. Icons: lucide (ISC).
 const themes = [
   { value: null, label: "Tự động", hint: "Giao diện theo Windows", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
   { value: "light", label: "Sáng", hint: "Giao diện sáng", icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.930 4.930l1.410 1.410M17.660 17.660l1.410 1.410M2 12h2M20 12h2M6.340 17.660l-1.410 1.410M19.070 4.930l-1.410 1.410"/>' },
   { value: "dark", label: "Tối", hint: "Giao diện tối", icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
 ];
+const colors = {
+  blue: ["Xanh dương", "#2563eb"],
+  green: ["Xanh lá", "#15803d"],
+  amber: ["Vàng nâu", "#a16207"],
+  red: ["Đỏ", "#dc2626"],
+  purple: ["Tím", "#7c3aed"],
+  teal: ["Xanh ngọc", "#0e7490"],
+  pink: ["Hồng", "#be185d"],
+};
 let data = { accounts: [], active: null, split: null, unread: {} };
 let current = "zalo";
 let adding = false;
 let dragging = false;
 const switching = new Set(); // ids whose page is opening or closing
-let editing = null; // { what: "rename" | "remove", account }
+let editing = null; // { what: "look" | "remove", account }
 
 const of = (service) => data.accounts.filter((a) => a.service === service);
 const unread = (accounts) => accounts.reduce((sum, a) => sum + (data.unread[a.id] ?? 0), 0);
@@ -59,6 +69,11 @@ function lamp(count) {
   return [s];
 }
 
+// Accounts added before colors existed get one from their id, so it never changes by itself.
+const colorOf = (a) => (colors[a.color] ? a.color : Object.keys(colors)[parseInt(a.id.slice(0, 2), 16) % 7]);
+const paint = (el, a) => el.style.setProperty("--mark", colors[colorOf(a)][1]);
+const picture = (a) => (a.avatar ? [icon(a.avatar)] : []);
+
 function openService(service) {
   current = service;
   editing = null;
@@ -74,7 +89,10 @@ function addAccount() {
   const names = of(current).map((a) => a.name);
   let n = 1;
   while (names.includes(`${services[current].label} ${n}`)) n++;
-  invoke("add", { account: { id, service: current, name: `${services[current].label} ${n}` } })
+  const used = data.accounts.map(colorOf);
+  const all = Object.keys(colors);
+  const color = all.find((c) => !used.includes(c)) ?? all[used.length % all.length];
+  invoke("add", { account: { id, service: current, name: `${services[current].label} ${n}`, color } })
     .catch((e) => alert(e))
     .finally(() => { adding = false; });
 }
@@ -112,37 +130,99 @@ function sideButton(a) {
 
 function tab(a) {
   const active = a.id === data.active;
-  const name = button([a.name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "name");
+  const name = button([...picture(a), a.name, ...lamp(data.unread[a.id])], () => invoke("select", { id: a.id }), "name");
   name.ariaPressed = active;
-  name.title = "Bấm đúp để đổi tên";
-  name.ondblclick = () => edit("rename", a);
+  name.title = "Bấm đúp để đổi tên, màu và ảnh";
+  name.ondblclick = () => edit("look", a);
   const div = document.createElement("div");
   div.className = "tab";
+  paint(div, a);
+  const pinned = a.id === data.split;
+  if (pinned) div.append(icon(services[a.service].icon)); // it can belong to another app than the tabs beside it
   div.append(powerSwitch(a), name);
-  if (data.accounts.length > 1 && (active || a.id === data.split)) div.append(sideButton(a));
-  if (active) div.append(iconButton(CROSS, `Xoá ${a.name}`, () => edit("remove", a)));
+  if (pinned || (active && data.accounts.length > 1)) div.append(sideButton(a));
+  if (active) {
+    div.append(
+      iconButton(PENCIL, `Đổi tên, màu và ảnh của ${a.name}`, () => edit("look", a)),
+      iconButton(CROSS, `Xoá ${a.name}`, () => edit("remove", a)),
+    );
+  }
   return div;
 }
 
-function renameField(a) {
-  const input = document.createElement("input");
-  input.value = a.name;
-  input.maxLength = 40;
-  input.ariaLabel = `Tên mới cho ${a.name}`;
-  let done = false; // Enter also causes a blur
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    edit(null);
-    if (save && name && name !== a.name) invoke("rename", { id: a.id, name }).catch((e) => alert(e));
+async function shrink(file) {
+  const image = await createImageBitmap(file);
+  const size = Math.min(image.width, image.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const c = canvas.getContext("2d");
+  c.imageSmoothingQuality = "high";
+  c.drawImage(image, (image.width - size) / 2, (image.height - size) / 2, size, size, 0, 0, 64, 64);
+  return canvas.toDataURL("image/webp", 0.9);
+}
+
+// Color and picture are saved at once, so the change shows where it will be used. The name is saved on leaving the field.
+function lookEditor(a) {
+  const look = { name: a.name, color: colorOf(a), avatar: a.avatar };
+  const save = (change) => {
+    Object.assign(look, change);
+    draw();
+    invoke("customize", { id: a.id, ...look }).catch((e) => alert(e));
   };
-  input.onblur = () => finish(true);
-  input.onkeydown = (e) => {
-    if (e.key === "Enter") finish(true);
-    if (e.key === "Escape") finish(false);
+
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp";
+  file.hidden = true;
+  file.onchange = async () => {
+    try {
+      save({ avatar: await shrink(file.files[0]) });
+    } catch {
+      alert("Không đọc được ảnh này. Hãy chọn ảnh PNG, JPG hoặc WebP");
+    }
+    file.value = ""; // so the same file can be picked again
   };
-  return input;
+  const choose = button([], () => file.click());
+  choose.ariaLabel = choose.title = "Chọn ảnh đại diện";
+
+  const name = document.createElement("input");
+  name.className = "rename";
+  name.value = a.name;
+  name.maxLength = 40;
+  name.ariaLabel = `Tên của ${a.name}`;
+  const saveName = () => {
+    const value = name.value.trim();
+    if (value && value !== look.name) save({ name: value });
+  };
+  name.onblur = saveName;
+
+  const swatches = Object.entries(colors).map(([key, [label, hex]]) => {
+    const b = button([], () => save({ color: key }), "swatch");
+    b.ariaLabel = b.title = label;
+    b.dataset.color = key;
+    b.style.setProperty("--mark", hex);
+    return b;
+  });
+  const clear = button(["Bỏ ảnh"], () => save({ avatar: null }));
+  const done = button(["Xong"], () => { saveName(); edit(null); }, "done");
+
+  function draw() {
+    choose.replaceChildren(...(look.avatar ? picture(look) : ["Chọn ảnh"]));
+    for (const b of swatches) b.ariaPressed = b.dataset.color === look.color;
+    clear.hidden = !look.avatar;
+  }
+  draw();
+
+  const div = document.createElement("div");
+  div.className = "look";
+  div.role = "group";
+  div.ariaLabel = `Tên, màu và ảnh của ${a.name}`;
+  div.onkeydown = (e) => {
+    if (e.key === "Escape") name.value = look.name;
+    if (e.key === "Escape" || (e.key === "Enter" && e.target === name)) done.click();
+  };
+  div.append(name, ...swatches, choose, file, clear, done);
+  return div;
 }
 
 function removeQuestion(a) {
@@ -163,6 +243,8 @@ function removeQuestion(a) {
 }
 
 function renderAccounts() {
+  const pinned = data.accounts.find((a) => a.id === data.split);
+  document.querySelector("#pinned").replaceChildren(...(pinned ? [tab(pinned)] : []));
   const row = document.querySelector("#accounts");
   const key = editing ? editing.what + editing.account.id : "";
   // New messages redraw the row; they must not reset what the user is typing.
@@ -173,11 +255,15 @@ function renderAccounts() {
     row.querySelector(".cancel").focus();
     return;
   }
+  if (editing?.what === "look") {
+    row.replaceChildren(lookEditor(editing.account));
+    row.querySelector(".rename").select();
+    return;
+  }
   row.replaceChildren(
-    ...of(current).map((a) => (editing?.account.id === a.id ? renameField(a) : tab(a))),
+    ...of(current).filter((a) => a.id !== data.split).map(tab),
     iconButton(PLUS, `Thêm tài khoản ${services[current].label}`, addAccount),
   );
-  row.querySelector("input")?.select();
 }
 
 function render() {
@@ -199,19 +285,10 @@ function renderSides(label) {
   const [left, right] = [account(data.active), account(data.split)];
   document.body.classList.toggle("split", !!right);
   if (!dragging) document.body.style.setProperty("--ratio", data.ratio ?? 0.5);
-  renderBar("#left", left);
-  renderBar("#right", right);
-  if (right) document.querySelector("#right .bar").append(iconButton(CROSS, "Bỏ chia đôi", () => pin(null)));
 
   const none = [`Chưa có tài khoản ${label}`, "Đăng nhập một lần, lần sau mở app là vào thẳng", `Thêm tài khoản ${label}`, addAccount];
   renderEmpty("#left", left ? offPage(left) : of(current).length === 0 ? none : null);
   renderEmpty("#right", right ? offPage(right) : null);
-}
-
-function renderBar(side, a) {
-  const name = document.createElement("span");
-  name.textContent = a ? `${services[a.service].label} · ${a.name}` : "";
-  document.querySelector(`${side} .bar`).replaceChildren(name);
 }
 
 const offPage = (a) => a.on ? null : [
